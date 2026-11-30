@@ -224,7 +224,7 @@ const App = {
 
   showPasswordResetHint(e) {
     if (e && e.preventDefault) e.preventDefault();
-    alert('Password Reset Notice:\n\nFor security reasons, password resets must be authorized by the KCAS Master Admin or IT Cell.\n\nPlease contact:\n- Administration Office: +91 4324 290125\n- Email: support@kcas.edu.in');
+    alert('Password Reset Notice:\n\nFor security reasons, password resets must be authorized by the KCAS Master Admin or IT Cell.\n\nPlease contact:\n- Support Phone: +91 9360158749\n- Email: info@karurkrishnacollege.ac.in / kcasprogram@gmail.com');
   },
 
   // -------------------------------------------------------------
@@ -1192,6 +1192,10 @@ const App = {
     if (hodView) hodView.style.display = 'block';
     this.setActiveNavTab(tab);
 
+    // Show HOD Overview banner (profile + 5 dept metrics) ONLY on Dept overview tab
+    const banner = document.getElementById('hodOverviewBanner');
+    if (banner) banner.style.display = (tab === 'attendance') ? 'block' : 'none';
+
     ['attendance', 'duty', 'leaves', 'monthly'].forEach(t => {
       const el = document.getElementById('hodSubTab' + t.charAt(0).toUpperCase() + t.slice(1));
       const btn = document.getElementById('hodTabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
@@ -1201,6 +1205,8 @@ const App = {
         else btn.classList.remove('active');
       }
     });
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
   renderHodStaffTable(staffList) {
@@ -1428,6 +1434,8 @@ const App = {
     else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();
     else if (tab === 'reports') this.renderAnalyticsCanvas();
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
   renderAdminTodayStaff(logs) {

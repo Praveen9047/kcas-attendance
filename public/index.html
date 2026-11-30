@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.1.2">
+  <link rel="stylesheet" href="css/style.css?v=1.1.3">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -391,53 +391,56 @@
     <!-- ============================================================ -->
     <div id="hodDashboardView" style="display:none;">
 
-      <!-- HOD Department Header Card -->
-      <div class="card" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%);">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
-          <div style="display:flex; align-items:center; gap:14px;">
-            <img id="hodProfilePhoto" src="/icons/college-logo.png" style="width:60px; height:60px; border-radius:50%; object-fit:cover; border:2.5px solid #B91C1C; background:#fff;" alt="HOD Photo">
-            <div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <h2 id="hodProfileName" style="font-size:18px; color:#B91C1C;">Dr. K. Ramesh</h2>
-                <span class="role-tag" style="background:#B91C1C;">HOD</span>
+      <!-- HOD Overview Header & Metrics (Shown only on Dept Overview tab) -->
+      <div id="hodOverviewBanner">
+        <!-- HOD Department Header Card -->
+        <div class="card" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+            <div style="display:flex; align-items:center; gap:14px;">
+              <img id="hodProfilePhoto" src="/icons/college-logo.png" style="width:60px; height:60px; border-radius:50%; object-fit:cover; border:2.5px solid #B91C1C; background:#fff;" alt="HOD Photo">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 id="hodProfileName" style="font-size:18px; color:#B91C1C;">Dr. K. Ramesh</h2>
+                  <span class="role-tag" style="background:#B91C1C;">HOD</span>
+                </div>
+                <p id="hodProfileDept" style="font-weight:700; color:#475569; font-size:13px; margin-top:2px;">Department of Computer Science</p>
+                <p style="font-size:12px; color:#64748B;">KCAS Karur • Authorized Department Administration</p>
               </div>
-              <p id="hodProfileDept" style="font-weight:700; color:#475569; font-size:13px; margin-top:2px;">Department of Computer Science</p>
-              <p style="font-size:12px; color:#64748B;">KCAS Karur • Authorized Department Administration</p>
+            </div>
+
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="App.triggerStaffDailyCheckIn()">
+                <span>📸 Check In</span>
+              </button>
+              <button class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()">
+                <span>📸 Check Out</span>
+              </button>
             </div>
           </div>
+        </div>
 
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" onclick="App.triggerStaffDailyCheckIn()">
-              <span>📸 Check In</span>
-            </button>
-            <button class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()">
-              <span>📸 Check Out</span>
-            </button>
+        <!-- HOD Department Metrics Grid -->
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="metric-value" id="hodMetricTotalStaff">0</div>
+            <div class="metric-label">Dept Staff</div>
           </div>
-        </div>
-      </div>
-
-      <!-- HOD Department Metrics Grid -->
-      <div class="metrics-grid">
-        <div class="metric-card">
-          <div class="metric-value" id="hodMetricTotalStaff">0</div>
-          <div class="metric-label">Dept Staff</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#059669;" id="hodMetricPresent">0</div>
-          <div class="metric-label">Present Today</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#DC2626;" id="hodMetricAbsent">0</div>
-          <div class="metric-label">Absent Today</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#D97706;" id="hodMetricLate">0</div>
-          <div class="metric-label">Late Arrivals</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#2563EB;" id="hodMetricWorking">0</div>
-          <div class="metric-label">Currently Working</div>
+          <div class="metric-card">
+            <div class="metric-value" style="color:#059669;" id="hodMetricPresent">0</div>
+            <div class="metric-label">Present Today</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value" style="color:#DC2626;" id="hodMetricAbsent">0</div>
+            <div class="metric-label">Absent Today</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value" style="color:#D97706;" id="hodMetricLate">0</div>
+            <div class="metric-label">Late Arrivals</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value" style="color:#2563EB;" id="hodMetricWorking">0</div>
+            <div class="metric-label">Currently Working</div>
+          </div>
         </div>
       </div>
 
@@ -544,96 +547,96 @@
     <!-- ============================================================ -->
     <div id="adminDashboardView" style="display:none;">
 
-      <!-- Master Admin Exact 8 Statistics Cards -->
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-bottom:16px;">
-        <div class="metric-card">
-          <div class="metric-value" id="adminMetricTotalStaff">0</div>
-          <div class="metric-label">Total Staff</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#B91C1C;" id="adminMetricTotalHods">0</div>
-          <div class="metric-label">Total HODs</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#059669;" id="adminMetricPresentToday">0</div>
-          <div class="metric-label">Present Today</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#DC2626;" id="adminMetricAbsentToday">0</div>
-          <div class="metric-label">Absent Today</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#D97706;" id="adminMetricLateArrivals">0</div>
-          <div class="metric-label">Late Arrivals</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#2563EB;" id="adminMetricOnLeave">0</div>
-          <div class="metric-label">On Leave</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#64748B;" id="adminMetricNotCheckedIn">0</div>
-          <div class="metric-label">Not Checked In</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" style="color:#059669;" id="adminMetricWorkingNow">0</div>
-          <div class="metric-label">Working Now</div>
-        </div>
-      </div>
-
-      <!-- 10 Quick Actions Grid -->
-      <div class="card" style="padding:14px 18px; margin-bottom:16px; border:1.5px solid #FECDD3;">
-        <h4 style="font-size:12px; font-weight:800; color:#B91C1C; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">
-          ⚡ Master Admin Quick Actions
-        </h4>
-        <div class="quick-actions-grid">
-          <div class="quick-action-btn" onclick="App.adminQuickAction('users_staff')">
-            <span class="quick-action-icon">👨‍🏫</span>
-            <span class="quick-action-label">Manage Staff</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('users_hod')">
-            <span class="quick-action-icon">🎓</span>
-            <span class="quick-action-label">Manage HODs</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('attendance')">
-            <span class="quick-action-icon">🛡️</span>
-            <span class="quick-action-label">Attendance Mgmt</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('depts')">
-            <span class="quick-action-icon">🏛️</span>
-            <span class="quick-action-label">Departments</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('duty')">
-            <span class="quick-action-icon">📋</span>
-            <span class="quick-action-label">Class Duty Monitor</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('leaves')">
-            <span class="quick-action-icon">🏖️</span>
-            <span class="quick-action-label">Leave Mgmt</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('reports')">
-            <span class="quick-action-icon">📊</span>
-            <span class="quick-action-label">Attendance Reports</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('analytics')">
-            <span class="quick-action-icon">📈</span>
-            <span class="quick-action-label">Analytics</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('notifications')">
-            <span class="quick-action-icon">📢</span>
-            <span class="quick-action-label">Notifications</span>
-          </div>
-          <div class="quick-action-btn" onclick="App.adminQuickAction('settings')">
-            <span class="quick-action-icon">⚙️</span>
-            <span class="quick-action-label">App Settings</span>
-          </div>
-        </div>
-      </div>
-
       <!-- Sub-tabs for Admin Controls -->
       <div id="adminSubViewsContainer">
         
-        <!-- ADMIN SUB-TAB 1: OVERVIEW -->
+        <!-- ADMIN SUB-TAB 1: OVERVIEW (All Metrics, Quick Actions, Daily Logs & Timeline) -->
         <div id="adminTabOverview">
+          <!-- Master Admin Exact 8 Statistics Cards -->
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-bottom:16px;">
+            <div class="metric-card">
+              <div class="metric-value" id="adminMetricTotalStaff">0</div>
+              <div class="metric-label">Total Staff</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#B91C1C;" id="adminMetricTotalHods">0</div>
+              <div class="metric-label">Total HODs</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#059669;" id="adminMetricPresentToday">0</div>
+              <div class="metric-label">Present Today</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#DC2626;" id="adminMetricAbsentToday">0</div>
+              <div class="metric-label">Absent Today</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#D97706;" id="adminMetricLateArrivals">0</div>
+              <div class="metric-label">Late Arrivals</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#2563EB;" id="adminMetricOnLeave">0</div>
+              <div class="metric-label">On Leave</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#64748B;" id="adminMetricNotCheckedIn">0</div>
+              <div class="metric-label">Not Checked In</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-value" style="color:#059669;" id="adminMetricWorkingNow">0</div>
+              <div class="metric-label">Working Now</div>
+            </div>
+          </div>
+
+          <!-- 10 Quick Actions Grid -->
+          <div class="card" style="padding:14px 18px; margin-bottom:16px; border:1.5px solid #FECDD3;">
+            <h4 style="font-size:12px; font-weight:800; color:#B91C1C; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">
+              ⚡ Master Admin Quick Actions
+            </h4>
+            <div class="quick-actions-grid">
+              <div class="quick-action-btn" onclick="App.adminQuickAction('users_staff')">
+                <span class="quick-action-icon">👨‍🏫</span>
+                <span class="quick-action-label">Manage Staff</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('users_hod')">
+                <span class="quick-action-icon">🎓</span>
+                <span class="quick-action-label">Manage HODs</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('attendance')">
+                <span class="quick-action-icon">🛡️</span>
+                <span class="quick-action-label">Attendance Mgmt</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('depts')">
+                <span class="quick-action-icon">🏛️</span>
+                <span class="quick-action-label">Departments</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('duty')">
+                <span class="quick-action-icon">📋</span>
+                <span class="quick-action-label">Class Duty Monitor</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('leaves')">
+                <span class="quick-action-icon">🏖️</span>
+                <span class="quick-action-label">Leave Mgmt</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('reports')">
+                <span class="quick-action-icon">📊</span>
+                <span class="quick-action-label">Attendance Reports</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('analytics')">
+                <span class="quick-action-icon">📈</span>
+                <span class="quick-action-label">Analytics</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('notifications')">
+                <span class="quick-action-icon">📢</span>
+                <span class="quick-action-label">Notifications</span>
+              </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('settings')">
+                <span class="quick-action-icon">⚙️</span>
+                <span class="quick-action-label">App Settings</span>
+              </div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-header">
               <h3 class="card-title">👨‍🏫 Faculty Daily Attendance Today (Face + GPS)</h3>
@@ -1041,7 +1044,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title">6. App Information</span>
-              <span class="settings-desc">Version 1.1.0 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.1.3 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -1411,11 +1414,14 @@
       <h3 style="font-size:18px; color:#B91C1C; font-weight:800;">Krishna College of Arts and Science</h3>
       <p style="font-size:12px; color:#475569; margin:4px 0 14px;">Approved by Govt. of Tamil Nadu & Affiliated to Bharathidasan University</p>
       
-      <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px; text-align:left; font-size:12px; margin-bottom:16px;">
+      <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px; text-align:left; font-size:12px; margin-bottom:16px; line-height:1.6;">
         <p style="margin-bottom:6px;"><strong>📍 College Campus Address:</strong><br>Palayam Road, Karur, Tamil Nadu – 621301</p>
-        <p style="margin-bottom:6px;"><strong>📞 Contact Number:</strong> +91 4324 290123 / +91 94433 12345</p>
-        <p style="margin-bottom:6px;"><strong>✉️ Email Address:</strong> info@kcas.edu.in / principal@kcas.edu.in</p>
-        <p><strong>🌐 Official Website:</strong> <a href="https://krishnacollege.ac.in" target="_blank" style="color:#B91C1C;">https://krishnacollege.ac.in</a></p>
+        <p style="margin-bottom:6px;"><strong>📞 Contact Number:</strong> <a href="tel:9360158749" style="color:#0F172A; font-weight:600;">+91 9360158749</a></p>
+        <p style="margin-bottom:6px;"><strong>✉️ Email Address:</strong><br>
+          <a href="mailto:info@karurkrishnacollege.ac.in" style="color:#B91C1C;">info@karurkrishnacollege.ac.in</a><br>
+          <a href="mailto:kcasprogram@gmail.com" style="color:#B91C1C;">kcasprogram@gmail.com</a>
+        </p>
+        <p><strong>🌐 Official Website:</strong> <a href="https://karurkrishnacollege.ac.in/" target="_blank" style="color:#B91C1C; font-weight:600;">https://karurkrishnacollege.ac.in/</a></p>
       </div>
 
       <p style="font-size:11px; color:#64748B; margin-bottom:14px;">
@@ -1435,10 +1441,10 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.1.1 (Release Build 4)</div>
+        <div><strong>Current Version:</strong> 1.1.3 (Release Build 5)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> November 28, 2026</div>
-        <div><strong>Release Notes (v1.1.1):</strong>
+        <div><strong>Last Updated:</strong> November 30, 2026</div>
+        <div><strong>Release Notes (v1.1.3):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
             <li>Turbo Gzip compression, RAM caching & image compression for fast mobile loading.</li>
             <li>Dedicated HOD Dashboard with department isolation.</li>
@@ -1499,9 +1505,10 @@
       <div style="font-size:13px; color:#0F172A; line-height:1.6;">
         <p style="margin-bottom:10px;">For technical assistance with the KCAS Attendance app, contact the IT cell or Administration Office:</p>
         <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px; margin-bottom:12px; font-size:12px;">
-          <div><strong>📞 Support Hotline:</strong> +91 4324 290125</div>
-          <div style="margin-top:4px;"><strong>✉️ Technical Email:</strong> support@kcas.edu.in</div>
-          <div style="margin-top:4px;"><strong>🏢 Location:</strong> Computer Science Block, Room 102</div>
+          <div><strong>📞 Support Hotline:</strong> <a href="tel:9360158749" style="color:#0F172A; font-weight:600;">+91 9360158749</a></div>
+          <div style="margin-top:4px;"><strong>✉️ Official Email:</strong> <a href="mailto:info@karurkrishnacollege.ac.in" style="color:#B91C1C;">info@karurkrishnacollege.ac.in</a></div>
+          <div style="margin-top:4px;"><strong>✉️ Technical Email:</strong> <a href="mailto:kcasprogram@gmail.com" style="color:#B91C1C;">kcasprogram@gmail.com</a></div>
+          <div style="margin-top:4px;"><strong>🌐 Website:</strong> <a href="https://karurkrishnacollege.ac.in/" target="_blank" style="color:#B91C1C;">https://karurkrishnacollege.ac.in/</a></div>
           <div style="margin-top:4px;"><strong>⏰ Office Hours:</strong> 09:00 AM – 05:00 PM (Mon–Sat)</div>
         </div>
       </div>
@@ -1567,8 +1574,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.1.1" defer></script>
-  <script src="js/api.js?v=1.1.1" defer></script>
-  <script src="js/app.js?v=1.1.1" defer></script>
+  <script src="js/charts.js?v=1.1.3" defer></script>
+  <script src="js/api.js?v=1.1.3" defer></script>
+  <script src="js/app.js?v=1.1.3" defer></script>
 </body>
 </html>
