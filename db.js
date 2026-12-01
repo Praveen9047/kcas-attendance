@@ -393,12 +393,12 @@ function runMigrations() {
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_latitude', '10.9234', 'KCAS campus latitude')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_longitude', '78.0772', 'KCAS campus longitude')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_radius_meters', '100', 'Strict campus geofence boundary radius (100 meters)')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.1.0', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.1.5', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
-    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('morning_checkin_start', '08:00', 'Morning check-in start time')").run();
-    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:00', 'Morning check-in cutoff time')").run();
-    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('evening_checkout_start', '15:30', 'Evening check-out start time')").run();
-    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('evening_checkout_end', '17:30', 'Evening check-out cutoff time')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:10', 'Morning check-in on-time cutoff (10:10 AM)')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('evening_checkout_start', '15:00', 'College end / evening check-out start time (03:00 PM)')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('evening_checkout_end', '17:00', 'Evening check-out window end (05:00 PM)')").run();
 
     // 7. Performance Indexes for instant queries
     db.exec(`

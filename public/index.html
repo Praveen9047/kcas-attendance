@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.1.4">
+  <link rel="stylesheet" href="css/style.css?v=1.1.5">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -142,10 +142,13 @@
 
       <!-- Staff Daily Attendance Card (Face + 100m GPS Verification) -->
       <div class="card" style="border: 2px solid #FECDD3;">
-        <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center;">
-          <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">
-            🛡️ Daily Biometric Attendance (Face + 100m Campus GPS)
-          </h3>
+        <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">
+              🛡️ Daily Biometric Attendance (Face + 100m Campus GPS)
+            </h3>
+            <span style="font-size:11px; color:#64748B; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM • After 10:10 AM marked Late Check-In</span>
+          </div>
           <span id="staffAttendanceStatusBadge" class="status-badge status-pending">Not Checked In</span>
         </div>
 
@@ -153,6 +156,7 @@
           <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
             <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Check-In Time</span>
             <div id="staffCheckInTime" style="font-size:15px; font-weight:800; color:#0F172A; margin-top:2px;">--:--</div>
+            <div id="staffCheckInLateNote" style="font-size:10px; font-weight:700; color:#64748B; margin-top:2px;">Window: 09:50 AM – 10:10 AM</div>
             <div id="staffGpsStatusIn" style="font-size:10px; color:#059669; margin-top:2px;">GPS: Pending</div>
           </div>
 
@@ -250,10 +254,10 @@
         <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 16px -20px; padding:14px 20px;">
           <div>
             <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">
-              📋 Staff Class Duty Submission (Periods 1 to 6)
+              📋 Staff Class Duty Submission (Periods 1 to 5)
             </h3>
             <p style="font-size:12px; color:#64748B; margin-top:2px;">
-              Submit your period duty: department, class, period hour, subject, lesson notes, and mandatory blackboard/classroom photo proof.
+              College Hours: 10:00 AM – 03:00 PM (Break: 11:40 AM – 12:00 PM • Lunch: 12:50 PM – 01:30 PM). Submit period duty & mandatory blackboard photo proof.
             </p>
           </div>
         </div>
@@ -275,14 +279,13 @@
             </div>
 
             <div class="form-group">
-              <label class="form-label" for="periodNumberSelect">Period / Hour</label>
-              <select id="periodNumberSelect" class="form-select" required>
-                <option value="1">Period 1 (09:30 AM - 10:25 AM)</option>
-                <option value="2">Period 2 (10:25 AM - 11:20 AM)</option>
-                <option value="3">Period 3 (11:35 AM - 12:30 PM)</option>
-                <option value="4">Period 4 (01:15 PM - 02:10 PM)</option>
-                <option value="5">Period 5 (02:10 PM - 03:05 PM)</option>
-                <option value="6">Period 6 (03:05 PM - 04:00 PM)</option>
+              <label class="form-label" for="periodNumberSelect">Period / Hour (1 to 5)</label>
+              <select id="periodNumberSelect" class="form-select" required onchange="App.handlePeriodNumberChange('staff')">
+                <option value="1">Period 1 (10:00 AM - 10:50 AM)</option>
+                <option value="2">Period 2 (10:50 AM - 11:40 AM)</option>
+                <option value="3">Period 3 (12:00 PM - 12:50 PM)</option>
+                <option value="4">Period 4 (01:30 PM - 02:15 PM)</option>
+                <option value="5">Period 5 (02:15 PM - 03:00 PM)</option>
               </select>
             </div>
 
@@ -300,7 +303,7 @@
 
             <div class="form-group">
               <label class="form-label" for="periodTimeInput">Period Time Range (Optional)</label>
-              <input type="text" id="periodTimeInput" class="form-input" placeholder="e.g. 09:30 AM - 10:25 AM">
+              <input type="text" id="periodTimeInput" class="form-input" placeholder="Auto: 10:00 AM - 10:50 AM">
             </div>
           </div>
 
@@ -387,13 +390,13 @@
     </div>
 
     <!-- ============================================================ -->
-    <!-- VIEW 3: HOD DASHBOARD (Dedicated Department-Isolated View)     -->
+    <!-- VIEW 3: HOD DASHBOARD (Department Monitoring + Personal Duty) -->
     <!-- ============================================================ -->
     <div id="hodDashboardView" style="display:none;">
 
       <!-- HOD Overview Header & Metrics (Shown only on Dept Overview tab) -->
       <div id="hodOverviewBanner">
-        <!-- HOD Department Header Card -->
+        <!-- HOD Department Header Card + Live Clock -->
         <div class="card" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
             <div style="display:flex; align-items:center; gap:14px;">
@@ -404,15 +407,26 @@
                   <span class="role-tag" style="background:#B91C1C;">HOD</span>
                 </div>
                 <p id="hodProfileDept" style="font-weight:700; color:#475569; font-size:13px; margin-top:2px;">Department of Computer Science</p>
-                <p style="font-size:12px; color:#64748B;">KCAS Karur • Authorized Department Administration</p>
+                <p style="font-size:12px; color:#64748B;">KCAS Karur • Department Head & Faculty</p>
               </div>
             </div>
 
+            <div style="text-align:right;">
+              <div id="hodLiveClock" style="font-size:18px; font-weight:800; color:#0F172A; font-family:monospace;">--:--:--</div>
+              <div id="hodLiveDate" style="font-size:12px; color:#64748B; font-weight:600;">Today</div>
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid #FECDD3;">
+            <div style="font-size:12px; color:#475569;">
+              <strong>My Check-In Status:</strong> <span id="hodQuickStatusBadge" class="status-badge status-pending">Not Checked In</span>
+              <span id="hodQuickCheckInTime" style="margin-left:6px; font-weight:700; color:#0F172A;"></span>
+            </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn btn-primary btn-sm" onclick="App.triggerStaffDailyCheckIn()">
+              <button id="hodQuickCheckInBtn" class="btn btn-primary btn-sm" onclick="App.triggerStaffDailyCheckIn()">
                 <span>📸 Check In</span>
               </button>
-              <button class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()">
+              <button id="hodQuickCheckOutBtn" class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()" disabled>
                 <span>📸 Check Out</span>
               </button>
             </div>
@@ -433,7 +447,7 @@
             <div class="metric-value" style="color:#DC2626;" id="hodMetricAbsent">0</div>
             <div class="metric-label">Absent Today</div>
           </div>
-          <div class="metric-card">
+          <div class="metric-card" onclick="document.getElementById('hodLateCheckInsCard')?.scrollIntoView({behavior:'smooth'})" style="cursor:pointer;" title="View Late Check-Ins with Timing">
             <div class="metric-value" style="color:#D97706;" id="hodMetricLate">0</div>
             <div class="metric-label">Late Arrivals</div>
           </div>
@@ -447,14 +461,23 @@
       <!-- Sub-tabs for HOD -->
       <div class="card" style="margin-top:16px;">
         <div class="card-header" style="border-bottom:1px solid #FECDD3; padding-bottom:12px; margin-bottom:14px; display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="tab-btn active" id="hodTabBtnAttendance" onclick="App.switchHodSubTab('attendance')">👥 Department Staff Attendance</button>
-          <button class="tab-btn" id="hodTabBtnDuty" onclick="App.switchHodSubTab('duty')">📋 Class Duty Monitoring</button>
-          <button class="tab-btn" id="hodTabBtnLeaves" onclick="App.switchHodSubTab('leaves')">🏖️ Pending Leaves (<span id="hodPendingLeaveCount">0</span>)</button>
+          <button class="tab-btn active" id="hodTabBtnAttendance" onclick="App.switchHodSubTab('attendance')">👥 Dept Attendance</button>
+          <button class="tab-btn" id="hodTabBtnMyattendance" onclick="App.switchHodSubTab('myattendance')">🛡️ My Check-In</button>
+          <button class="tab-btn" id="hodTabBtnDuty" onclick="App.switchHodSubTab('duty')">📋 Class Duties</button>
+          <button class="tab-btn" id="hodTabBtnLeaves" onclick="App.switchHodSubTab('leaves')">🏖️ Leaves (<span id="hodPendingLeaveCount">0</span>)</button>
           <button class="tab-btn" id="hodTabBtnMonthly" onclick="App.switchHodSubTab('monthly')">📊 Monthly Reports</button>
         </div>
 
         <!-- HOD SUB-VIEW 1: DEPARTMENT ATTENDANCE -->
         <div id="hodSubTabAttendance">
+          <div id="hodLateCheckInsCard" style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:12px; padding:12px 14px; margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+              <strong style="font-size:13px; color:#B45309;">⏰ Late Check-Ins Today (After 10:10 AM — With Timing)</strong>
+              <span style="font-size:11px; color:#92400E;">On-Time Window: 09:50 AM – 10:10 AM</span>
+            </div>
+            <div id="hodLateCheckInsList" style="font-size:12px; color:#78350F;">No late check-ins recorded in department today.</div>
+          </div>
+
           <div class="table-container">
             <table class="data-table">
               <thead>
@@ -475,45 +498,292 @@
           </div>
         </div>
 
-        <!-- HOD SUB-VIEW 2: CLASS DUTY MONITORING -->
-        <div id="hodSubTabDuty" style="display:none;">
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Period</th>
-                  <th>Faculty</th>
-                  <th>Class</th>
-                  <th>Subject</th>
-                  <th>Lesson Activity Notes</th>
-                  <th>Blackboard Proof</th>
-                </tr>
-              </thead>
-              <tbody id="hodDutyLogsTableBody">
-                <tr><td colspan="6" style="text-align:center;">Loading class duties...</td></tr>
-              </tbody>
-            </table>
+        <!-- HOD SUB-VIEW 2: HOD PERSONAL BIOMETRIC ATTENDANCE, CALENDAR & HISTORY -->
+        <div id="hodSubTabMyattendance" style="display:none;">
+          <div style="border: 2px solid #FECDD3; border-radius:14px; padding:18px; margin-bottom:18px; background:#FFFFFF;">
+            <div style="background:#FEF2F2; margin:-18px -18px 14px -18px; padding:12px 18px; border-radius:12px 12px 0 0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 style="color:#B91C1C; font-size:16px; font-weight:800;">
+                  🛡️ My Daily Biometric Attendance (Face + 100m Campus GPS)
+                </h3>
+                <span style="font-size:11px; color:#64748B; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM • After 10:10 AM marked Late Check-In</span>
+              </div>
+              <span id="hodAttendanceStatusBadge" class="status-badge status-pending">Not Checked In</span>
+            </div>
+
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-bottom:14px;">
+              <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
+                <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Check-In Time</span>
+                <div id="hodCheckInTime" style="font-size:15px; font-weight:800; color:#0F172A; margin-top:2px;">--:--</div>
+                <div id="hodCheckInLateNote" style="font-size:10px; font-weight:700; color:#64748B; margin-top:2px;">Window: 09:50 AM – 10:10 AM</div>
+                <div id="hodGpsStatusIn" style="font-size:10px; color:#059669; margin-top:2px;">GPS: Pending</div>
+              </div>
+
+              <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
+                <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Check-Out Time</span>
+                <div id="hodCheckOutTime" style="font-size:15px; font-weight:800; color:#0F172A; margin-top:2px;">--:--</div>
+                <div id="hodFaceStatusIn" style="font-size:10px; color:#059669; margin-top:2px;">Face: Pending</div>
+              </div>
+
+              <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
+                <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Campus Restriction</span>
+                <div style="font-size:13px; font-weight:700; color:#B91C1C; margin-top:2px;">100m Radius</div>
+                <div style="font-size:10px; color:#64748B; margin-top:2px;">Palayam Road Campus (PIN 621301)</div>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:10px;">
+              <button id="hodCheckInBtn" class="btn btn-primary" style="flex:1;" onclick="App.triggerStaffDailyCheckIn()">
+                <span>📸 Biometric Check-In</span>
+              </button>
+              <button id="hodCheckOutBtn" class="btn btn-outline" style="flex:1;" onclick="App.triggerStaffDailyCheckOut()" disabled>
+                <span>📸 Biometric Check-Out</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- HOD Monthly Attendance Calendar -->
+          <div style="margin-bottom:18px;">
+            <h4 style="font-size:15px; color:#B91C1C; font-weight:800; margin-bottom:10px;">📅 My Monthly Attendance Calendar</h4>
+            <div class="calendar-container">
+              <div class="calendar-header">
+                <button class="calendar-nav-btn" onclick="App.changeCalendarMonth(-1)">◀ Prev</button>
+                <span class="calendar-month-title" id="hodCalendarMonthYear">December 2026</span>
+                <button class="calendar-nav-btn" onclick="App.changeCalendarMonth(1)">Next ▶</button>
+              </div>
+
+              <div class="calendar-grid">
+                <div class="calendar-day-header">Sun</div>
+                <div class="calendar-day-header">Mon</div>
+                <div class="calendar-day-header">Tue</div>
+                <div class="calendar-day-header">Wed</div>
+                <div class="calendar-day-header">Thu</div>
+                <div class="calendar-day-header">Fri</div>
+                <div class="calendar-day-header">Sat</div>
+              </div>
+
+              <div class="calendar-grid" id="hodCalendarGrid" style="margin-top:6px;"></div>
+
+              <div class="calendar-legend">
+                <div class="legend-item"><span class="legend-color day-present"></span><span>Present</span></div>
+                <div class="legend-item"><span class="legend-color day-late"></span><span>Late</span></div>
+                <div class="legend-item"><span class="legend-color day-leave"></span><span>Leave</span></div>
+                <div class="legend-item"><span class="legend-color day-absent"></span><span>Absent</span></div>
+                <div class="legend-item"><span class="legend-color day-holiday"></span><span>Holiday</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- HOD Recent Attendance History -->
+          <div>
+            <h4 style="font-size:15px; color:#B91C1C; font-weight:800; margin-bottom:10px;">🗓️ My Recent Attendance History</h4>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Check-in</th>
+                    <th>Check-out</th>
+                    <th>Hours</th>
+                    <th>Verification</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="hodHistoryTableBody">
+                  <tr><td colspan="6" style="text-align:center;">Loading logs...</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
-        <!-- HOD SUB-VIEW 3: PENDING LEAVE REQUESTS -->
+        <!-- HOD SUB-VIEW 3: HOD CLASS DUTY SUBMISSION & DEPT MONITORING -->
+        <div id="hodSubTabDuty" style="display:none;">
+          <!-- HOD Own Class Duty Submission (Periods 1 to 5) -->
+          <div style="border: 2px solid #FECDD3; border-radius:14px; padding:18px; margin-bottom:18px; background:#FFFFFF;">
+            <div style="background:#FEF2F2; margin:-18px -18px 14px -18px; padding:12px 18px; border-radius:12px 12px 0 0;">
+              <h3 style="color:#B91C1C; font-size:16px; font-weight:800;">
+                📋 HOD Class Duty Submission (Periods 1 to 5)
+              </h3>
+              <p style="font-size:12px; color:#64748B; margin-top:2px;">
+                College Hours: 10:00 AM – 03:00 PM (Break: 11:40 AM – 12:00 PM • Lunch: 12:50 PM – 01:30 PM). Submit classes taught by you today.
+              </p>
+            </div>
+
+            <form id="hodPeriodLogForm" onsubmit="App.handlePeriodLogSubmit(event, 'hod')">
+              <div class="duty-log-form">
+                <div class="form-group">
+                  <label class="form-label" for="hodPeriodDeptSelect">Department Visited</label>
+                  <select id="hodPeriodDeptSelect" class="form-select" required onchange="App.handlePeriodDeptChange('hod')">
+                    <option value="">-- Select Department --</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="hodPeriodClassSelect">Class / Degree</label>
+                  <select id="hodPeriodClassSelect" class="form-select" required>
+                    <option value="">-- Select Class --</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="hodPeriodNumberSelect">Period / Hour (1 to 5)</label>
+                  <select id="hodPeriodNumberSelect" class="form-select" required onchange="App.handlePeriodNumberChange('hod')">
+                    <option value="1">Period 1 (10:00 AM - 10:50 AM)</option>
+                    <option value="2">Period 2 (10:50 AM - 11:40 AM)</option>
+                    <option value="3">Period 3 (12:00 PM - 12:50 PM)</option>
+                    <option value="4">Period 4 (01:30 PM - 02:15 PM)</option>
+                    <option value="5">Period 5 (02:15 PM - 03:00 PM)</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="hodPeriodSubjectInput">Subject Taught</label>
+                  <input type="text" id="hodPeriodSubjectInput" class="form-input" placeholder="e.g. Operating Systems" required>
+                </div>
+              </div>
+
+              <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-top:12px;">
+                <div class="form-group">
+                  <label class="form-label" for="hodPeriodLessonTopic">Lesson / Topic Covered</label>
+                  <input type="text" id="hodPeriodLessonTopic" class="form-input" placeholder="e.g. Process Scheduling Algorithms" required>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="hodPeriodTimeInput">Period Time Range (Optional)</label>
+                  <input type="text" id="hodPeriodTimeInput" class="form-input" placeholder="Auto: 10:00 AM - 10:50 AM">
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-top:12px;">
+                <label class="form-label" for="hodPeriodLessonSummary">Lesson Activity Notes</label>
+                <textarea id="hodPeriodLessonSummary" class="form-textarea" rows="3" placeholder="Describe the topics taught, problems solved, and student engagement..." required></textarea>
+              </div>
+
+              <div class="form-group" style="margin-top:12px; background:#FAF9F9; border:1px dashed #CBD5E1; border-radius:12px; padding:12px;">
+                <label class="form-label" style="font-weight:700; color:#B91C1C;">
+                  📸 Blackboard / Classroom Photo Proof
+                </label>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                  <input type="file" id="hodPeriodPhotoInput" accept="image/*" class="form-input" style="flex:1; min-width:200px;" onchange="App.handlePeriodPhotoSelect(event, 'hod')">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="App.snapPeriodPhotoCamera('hod')">
+                    <span>📷 Capture Camera</span>
+                  </button>
+                </div>
+                <div id="hodPeriodPhotoPreviewBox" style="margin-top:10px; display:none;">
+                  <img id="hodPeriodPhotoPreview" src="" alt="Blackboard Photo Preview" class="lesson-photo-preview" style="max-height:180px; display:block; border-radius:8px; border:2px solid #B91C1C;">
+                  <span style="font-size:11px; color:#059669; font-weight:700; margin-top:4px; display:block;">✓ Photo proof attached</span>
+                </div>
+              </div>
+
+              <button type="submit" id="hodPeriodSubmitBtn" class="btn btn-primary btn-lg" style="margin-top:14px; width:100%;">
+                <span>🚀 Submit My Class Period Duty</span>
+              </button>
+            </form>
+          </div>
+
+          <!-- HOD's Own Submitted Duties Today -->
+          <div style="margin-bottom:18px;">
+            <h4 style="font-size:15px; color:#B91C1C; font-weight:800; margin-bottom:10px;">✅ My Submitted Class Duties Today</h4>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Period</th>
+                    <th>Dept & Class</th>
+                    <th>Subject</th>
+                    <th>Time</th>
+                    <th>Lesson Activity Notes</th>
+                    <th>Photo Proof</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="hodMyLogsTableBody">
+                  <tr><td colspan="7" style="text-align:center; padding:16px; color:#64748B;">No class duties recorded by you today yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Department Staff Class Duty Monitoring -->
+          <div>
+            <h4 style="font-size:15px; color:#B91C1C; font-weight:800; margin-bottom:10px;">📋 Department Class Duty Monitoring (All Faculty)</h4>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Period</th>
+                    <th>Faculty</th>
+                    <th>Class</th>
+                    <th>Subject</th>
+                    <th>Lesson Activity Notes</th>
+                    <th>Blackboard Proof</th>
+                  </tr>
+                </thead>
+                <tbody id="hodDutyLogsTableBody">
+                  <tr><td colspan="6" style="text-align:center;">Loading class duties...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- HOD SUB-VIEW 4: MY LEAVE APPLY (HOD) & DEPT LEAVE STATUS (READ-ONLY) -->
         <div id="hodSubTabLeaves" style="display:none;">
-          <div class="table-container">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Faculty Staff</th>
-                  <th>Leave Type</th>
-                  <th>From Date</th>
-                  <th>To Date</th>
-                  <th>Reason</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="hodPendingLeavesTableBody">
-                <tr><td colspan="6" style="text-align:center;">No pending leave requests.</td></tr>
-              </tbody>
-            </table>
+          <!-- HOD Own Leave Balances & Application -->
+          <div style="border:1.5px solid #FECDD3; border-radius:14px; padding:16px; margin-bottom:18px; background:#FFFFFF;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+              <div>
+                <h4 style="font-size:15px; color:#B91C1C; font-weight:800;">🏖️ My Leave Balances & Apply Leave (HOD)</h4>
+                <span style="font-size:11px; color:#64748B;">Leave applications require Master Administrator approval</span>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="App.openApplyLeaveModal()">+ Apply Leave</button>
+            </div>
+            <div class="leave-grid">
+              <div class="leave-card">
+                <span class="leave-count" id="hodLeaveCL">12</span>
+                <span class="leave-type">Casual Leave (CL)</span>
+              </div>
+              <div class="leave-card">
+                <span class="leave-count" id="hodLeaveML">10</span>
+                <span class="leave-type">Medical Leave (ML)</span>
+              </div>
+              <div class="leave-card">
+                <span class="leave-count" id="hodLeaveOD">15</span>
+                <span class="leave-type">On Duty (OD)</span>
+              </div>
+              <div class="leave-card">
+                <span class="leave-count" id="hodLeavePER">6</span>
+                <span class="leave-type">Permission (PER)</span>
+              </div>
+            </div>
+            <div id="hodActiveLeaveBanner" style="display:none; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:10px 14px; font-size:12px; color:#1E40AF;">
+              <strong>ℹ️ Active Leave:</strong> You have an approved leave scheduled for today.
+            </div>
+            <div id="hodMyLeavesList" style="margin-top:12px;"></div>
+          </div>
+
+          <!-- Department Staff Leave Status (Read-Only, Admin Approves Only) -->
+          <div>
+            <h4 style="font-size:15px; color:#B91C1C; font-weight:800; margin-bottom:4px;">📋 Department Faculty Leave Status (View Only)</h4>
+            <p style="font-size:11px; color:#64748B; margin-bottom:10px;">Only Master Administrator approves/rejects leaves. HOD can view department leave statuses here.</p>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Faculty Staff</th>
+                    <th>Leave Type</th>
+                    <th>From Date</th>
+                    <th>To Date</th>
+                    <th>Reason</th>
+                    <th>Status (Admin Decision)</th>
+                  </tr>
+                </thead>
+                <tbody id="hodPendingLeavesTableBody">
+                  <tr><td colspan="6" style="text-align:center;">No department leave requests found.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
@@ -570,7 +840,7 @@
               <div class="metric-value" style="color:#DC2626;" id="adminMetricAbsentToday">0</div>
               <div class="metric-label">Absent Today</div>
             </div>
-            <div class="metric-card">
+            <div class="metric-card" onclick="document.getElementById('adminLateCheckInsCard')?.scrollIntoView({behavior:'smooth'})" style="cursor:pointer;" title="View Late Check-Ins with Timing">
               <div class="metric-value" style="color:#D97706;" id="adminMetricLateArrivals">0</div>
               <div class="metric-label">Late Arrivals</div>
             </div>
@@ -634,6 +904,17 @@
                 <span class="quick-action-icon">⚙️</span>
                 <span class="quick-action-label">App Settings</span>
               </div>
+            </div>
+          </div>
+
+          <!-- Late Check-Ins Today (With Exact Timing) -->
+          <div class="card" id="adminLateCheckInsCard" style="border:1.5px solid #FDE68A; background:#FFFBEB; margin-bottom:16px;">
+            <div class="card-header" style="border-bottom:1px solid #FDE68A; padding-bottom:10px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <h3 class="card-title" style="color:#B45309;">⏰ Late Check-Ins Today (After 10:10 AM — With Timing)</h3>
+              <span style="font-size:11px; color:#92400E; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM</span>
+            </div>
+            <div id="adminLateCheckInsList" style="font-size:12.5px; color:#78350F;">
+              No late check-ins recorded today.
             </div>
           </div>
 
@@ -740,13 +1021,12 @@
               <div>
                 <label class="form-label">Period / Hour</label>
                 <select id="adminFilterDutyPeriod" class="form-select" onchange="App.loadAdminPeriodLogs()">
-                  <option value="">All Periods (1 to 6)</option>
-                  <option value="1">Period 1</option>
-                  <option value="2">Period 2</option>
-                  <option value="3">Period 3</option>
-                  <option value="4">Period 4</option>
-                  <option value="5">Period 5</option>
-                  <option value="6">Period 6</option>
+                  <option value="">All Periods (1 to 5)</option>
+                  <option value="1">Period 1 (10:00 AM - 10:50 AM)</option>
+                  <option value="2">Period 2 (10:50 AM - 11:40 AM)</option>
+                  <option value="3">Period 3 (12:00 PM - 12:50 PM)</option>
+                  <option value="4">Period 4 (01:30 PM - 02:15 PM)</option>
+                  <option value="5">Period 5 (02:15 PM - 03:00 PM)</option>
                 </select>
               </div>
             </div>
@@ -775,9 +1055,19 @@
         <!-- ADMIN SUB-TAB 4: LEAVE MANAGEMENT -->
         <div id="adminTabLeaves" style="display:none;">
           <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">🏖️ College Leave Management & Approvals</h3>
-              <p style="font-size:12px; color:#64748B;">Approve or reject leave applications submitted by faculty staff and HODs.</p>
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 class="card-title">🏖️ College Leave Management & Status Overview</h3>
+                <p style="font-size:12px; color:#64748B;">Only Master Administrator approves or rejects leave requests from faculty staff & HODs.</p>
+              </div>
+              <div style="min-width:170px;">
+                <select id="adminFilterLeaveStatus" class="form-select" onchange="App.renderAdminLeaves()">
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending Approval</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
             </div>
             <div class="table-container">
               <table class="data-table">
@@ -963,8 +1253,8 @@
     <!-- ============================================================ -->
     <div id="moreSettingsView" style="display:none;">
       
-      <!-- Profile Header Summary Card -->
-      <div class="card" onclick="App.openProfileModal()" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%); margin-bottom:16px; cursor:pointer;">
+      <!-- Profile Header Summary Card (Hidden for Admin) -->
+      <div id="settingsProfileSummaryCard" class="card" onclick="App.openProfileModal()" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%); margin-bottom:16px; cursor:pointer;">
         <div style="display:flex; align-items:center; gap:16px;">
           <img id="settingsProfilePhoto" src="/icons/college-logo.png" style="width:56px; height:56px; border-radius:50%; object-fit:cover; border:2px solid #B91C1C; background:#fff;" alt="Profile Photo">
           <div style="flex:1;">
@@ -976,15 +1266,15 @@
         </div>
       </div>
 
-      <!-- 10 Structured Settings Options -->
-      <div class="settings-container">
+      <!-- Structured Settings Options -->
+      <div class="settings-container" id="settingsItemsContainer">
         
-        <!-- 1. My Profile -->
-        <div class="settings-item" onclick="App.openProfileModal()">
+        <!-- 1. My Profile (Hidden for Admin) -->
+        <div id="settingsProfileMenuItem" class="settings-item" onclick="App.openProfileModal()">
           <div class="settings-item-left">
             <div class="settings-icon-box">👤</div>
             <div>
-              <span class="settings-title">1. My Profile</span>
+              <span class="settings-title" data-base-title="My Profile">1. My Profile</span>
               <span class="settings-desc">View personal details, department, and change password</span>
             </div>
           </div>
@@ -996,7 +1286,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">🔔</div>
             <div>
-              <span class="settings-title">2. Notifications Center</span>
+              <span class="settings-title" data-base-title="Notifications Center">2. Notifications Center</span>
               <span class="settings-desc">View attendance reminders, duty alerts, and announcements</span>
             </div>
           </div>
@@ -1008,7 +1298,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">🏛️</div>
             <div>
-              <span class="settings-title">3. About Us</span>
+              <span class="settings-title" data-base-title="About Us">3. About Us</span>
               <span class="settings-desc">Krishna College of Arts and Science • Palayam Road, Karur</span>
             </div>
           </div>
@@ -1020,7 +1310,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">📤</div>
             <div>
-              <span class="settings-title">4. Share App</span>
+              <span class="settings-title" data-base-title="Share App">4. Share App</span>
               <span class="settings-desc">Share official KCAS Attendance APK link via WhatsApp</span>
             </div>
           </div>
@@ -1032,7 +1322,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">⭐</div>
             <div>
-              <span class="settings-title">5. Rate App</span>
+              <span class="settings-title" data-base-title="Rate App">5. Rate App</span>
               <span class="settings-desc">Provide feedback and ratings for the mobile application</span>
             </div>
           </div>
@@ -1044,8 +1334,8 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">ℹ️</div>
             <div>
-              <span class="settings-title">6. App Information</span>
-              <span class="settings-desc">Version 1.1.3 • Developer details • Release notes</span>
+              <span class="settings-title" data-base-title="App Information">6. App Information</span>
+              <span class="settings-desc">Version 1.1.5 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -1056,7 +1346,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">🔒</div>
             <div>
-              <span class="settings-title">7. Privacy Policy</span>
+              <span class="settings-title" data-base-title="Privacy Policy">7. Privacy Policy</span>
               <span class="settings-desc">How camera selfies, GPS, and attendance data are protected</span>
             </div>
           </div>
@@ -1068,7 +1358,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">📑</div>
             <div>
-              <span class="settings-title">8. Terms & Conditions</span>
+              <span class="settings-title" data-base-title="Terms & Conditions">8. Terms & Conditions</span>
               <span class="settings-desc">Official KCAS faculty attendance and biometric policies</span>
             </div>
           </div>
@@ -1080,7 +1370,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box">💬</div>
             <div>
-              <span class="settings-title">9. Help & Support</span>
+              <span class="settings-title" data-base-title="Help & Support">9. Help & Support</span>
               <span class="settings-desc">Contact KCAS IT Desk and Administrative Office</span>
             </div>
           </div>
@@ -1092,7 +1382,7 @@
           <div class="settings-item-left">
             <div class="settings-icon-box" style="background:#FEF2F2; color:#DC2626;">🚪</div>
             <div>
-              <span class="settings-title" style="color:#DC2626;">10. Logout</span>
+              <span class="settings-title" data-base-title="Logout" style="color:#DC2626;">10. Logout</span>
               <span class="settings-desc">Sign out of this session securely</span>
             </div>
           </div>
@@ -1487,18 +1777,16 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.1.3 (Release Build 5)</div>
+        <div><strong>Current Version:</strong> 1.1.5 (College Timing & Role Update)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> November 30, 2026</div>
-        <div><strong>Release Notes (v1.1.3):</strong>
+        <div><strong>Last Updated:</strong> December 1, 2026</div>
+        <div><strong>Release Notes (v1.1.5):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
-            <li>Turbo Gzip compression, RAM caching & image compression for fast mobile loading.</li>
-            <li>Dedicated HOD Dashboard with department isolation.</li>
-            <li>Master Admin 8-metric dashboard & 10 quick actions.</li>
-            <li>Interactive color-coded monthly attendance calendar.</li>
-            <li>Comprehensive Staff Leave Management (CL, ML, OD, PER).</li>
-            <li>100-meter GPS Campus Restriction + Biometric Face Auth.</li>
-            <li>Class Period Duty Submission with Blackboard photo proof.</li>
+            <li>Updated college schedule: 10:00 AM – 03:00 PM (Periods 1 to 5).</li>
+            <li>Morning Check-In window 09:50 AM – 10:10 AM; late arrivals shown with exact timing.</li>
+            <li>HOD Biometric Attendance, Personal Class Duty Submission & Leave Application support.</li>
+            <li>Master Administrator-only Leave Approvals with full leave status tracking.</li>
+            <li>Dedicated My Profile Details view for Staff & HODs.</li>
           </ul>
         </div>
       </div>
@@ -1535,7 +1823,7 @@
         <p style="margin-bottom:8px;"><strong>1. Institutional Use:</strong> This application is the official property of Krishna College of Arts and Science, Karur. Access is restricted to authorized faculty staff, HODs, and administrators.</p>
         <p style="margin-bottom:8px;"><strong>2. Attendance Integrity:</strong> Staff must physically mark attendance on campus. Any attempt to spoof GPS location or use unauthorized photographs constitutes academic misconduct.</p>
         <p style="margin-bottom:8px;"><strong>3. Class Duty Compliance:</strong> Faculty members are expected to record lesson topics and photo proofs for all designated class periods daily.</p>
-        <p><strong>4. Leave Protocol:</strong> Leaves must be submitted in advance and are subject to approval by the respective Head of Department or Principal.</p>
+        <p><strong>4. Leave Protocol:</strong> Leaves must be submitted in advance and are subject to approval by the Principal / Master Administrator.</p>
       </div>
       <button class="btn btn-primary" onclick="App.closeTermsModal()" style="width:100%; margin-top:14px;">Accept</button>
     </div>
@@ -1620,8 +1908,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.1.4" defer></script>
-  <script src="js/api.js?v=1.1.4" defer></script>
-  <script src="js/app.js?v=1.1.4" defer></script>
+  <script src="js/charts.js?v=1.1.5" defer></script>
+  <script src="js/api.js?v=1.1.5" defer></script>
+  <script src="js/app.js?v=1.1.5" defer></script>
 </body>
 </html>

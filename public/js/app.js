@@ -19,14 +19,24 @@ const App = {
   classesCache: [],
   adminUsersCache: [],
   adminCheckInsCache: [],
+  adminLeavesCache: [],
   _photoCache: {},
   _leaveCache: {},
   periodPhotoBase64: null,
-  newUserPhotoBase64: null,
+  hodPeriodPhotoBase64: null,
   adminCurrentTab: 'overview',
   hodCurrentTab: 'attendance',
   staffCurrentTab: 'duty',
   deferredPrompt: null,
+
+  // College Timings (10:00 AM - 03:00 PM • 5 Periods • Break 11:40-12:00 • Lunch 12:50-01:30)
+  PERIOD_TIME_SLOTS: {
+    '1': '10:00 AM - 10:50 AM',
+    '2': '10:50 AM - 11:40 AM',
+    '3': '12:00 PM - 12:50 PM',
+    '4': '01:30 PM - 02:15 PM',
+    '5': '02:15 PM - 03:00 PM'
+  },
 
   // Campus constants (KCAS Palayam Road, Karur 621301)
   CAMPUS_LAT: 10.9234,
@@ -49,10 +59,46 @@ const App = {
   formatTime(t) {
     if (!t) return '--:--';
     const s = String(t).trim();
-    if (s.includes('T') || (s.includes(' ') && s.length >= 16)) {
-      return s.substring(11, 16);
+    if (/AM|PM/i.test(s) || s.includes(' - ')) return s;
+    const match = s.match(/(?:T|\s|^)(\d{1,2}):(\d{2})/);
+    if (!match) return s.substring(0, 5);
+    let h = parseInt(match[1], 10);
+    const m = match[2];
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
+  },
+
+  getLateMinutes(timeStr) {
+    if (!timeStr) return 0;
+    const s = String(timeStr).trim();
+    const m12 = s.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    let h, m;
+    if (m12) {
+      h = parseInt(m12[1], 10);
+      m = parseInt(m12[2], 10);
+      const ap = m12[3].toUpperCase();
+      if (ap === 'PM' && h < 12) h += 12;
+      if (ap === 'AM' && h === 12) h = 0;
+    } else {
+      const m24 = s.match(/(?:T|\s|^)(\d{1,2}):(\d{2})/);
+      if (!m24) return 0;
+      h = parseInt(m24[1], 10);
+      m = parseInt(m24[2], 10);
     }
-    return s.substring(0, 5);
+    const total = h * 60 + m;
+    const cutoff = 10 * 60 + 10; // Morning On-Time Window ends at 10:10 AM
+    return total > cutoff ? total - cutoff : 0;
+  },
+
+  formatLateDuration(mins) {
+    if (!mins || mins <= 0) return '';
+    if (mins >= 60) {
+      const hrs = Math.floor(mins / 60);
+      const rem = mins % 60;
+      return rem > 0 ? `+${hrs}h ${rem}m late` : `+${hrs}h late`;
+    }
+    return `+${mins}m late`;
   },
 
   compressImage(file, maxWidth = 800, quality = 0.72) {
@@ -140,14 +186,16 @@ const App = {
     if (this.clockInterval) clearInterval(this.clockInterval);
     const update = () => {
       const now = new Date();
-      const clockEl = document.getElementById('staffLiveClock');
-      const dateEl = document.getElementById('staffLiveDate');
-      if (clockEl) {
-        clockEl.textContent = now.toLocaleTimeString('en-US', { hour12: true });
-      }
-      if (dateEl) {
-        dateEl.textContent = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-      }
+      const timeStr = now.toLocaleTimeString('en-US', { hour12: true });
+      const dateStr = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+      ['staffLiveClock', 'hodLiveClock'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = timeStr;
+      });
+      ['staffLiveDate', 'hodLiveDate'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = dateStr;
+      });
     };
     update();
     this.clockInterval = setInterval(update, 1000);
@@ -272,6 +320,19 @@ const App = {
     const name = document.getElementById('headerUserName');
     if (name) name.textContent = this.currentUser.full_name || this.currentUser.username;
 
+    const badge = document.getElementById('headerUserBadge');
+    if (badge) {
+      if (this.currentUser.role === 'admin') {
+        badge.style.cursor = 'default';
+        badge.title = 'Administrator Session';
+        badge.onclick = null;
+      } else {
+        badge.style.cursor = 'pointer';
+        badge.title = 'View My Profile';
+        badge.onclick = () => this.openProfileModal();
+      }
+    }
+
     this.loadNotificationsCount();
   },
 
@@ -369,9 +430,10 @@ const App = {
     } else if (role === 'hod') {
       if (desktopTabs) {
         desktopTabs.innerHTML = `
-          <button class="tab-btn active" data-nav="attendance" onclick="App.switchHodSubTab('attendance')">👥 Department Staff</button>
-          <button class="tab-btn" data-nav="duty" onclick="App.switchHodSubTab('duty')">📋 Duty Monitoring</button>
-          <button class="tab-btn" data-nav="leaves" onclick="App.switchHodSubTab('leaves')">🏖️ Leave Requests</button>
+          <button class="tab-btn active" data-nav="attendance" onclick="App.switchHodSubTab('attendance')">🏛️ Dept Overview</button>
+          <button class="tab-btn" data-nav="myattendance" onclick="App.switchHodSubTab('myattendance')">📸 My Check-In</button>
+          <button class="tab-btn" data-nav="duty" onclick="App.switchHodSubTab('duty')">📋 Class Duties</button>
+          <button class="tab-btn" data-nav="leaves" onclick="App.switchHodSubTab('leaves')">🏖️ Leaves</button>
           <button class="tab-btn" data-nav="monthly" onclick="App.switchHodSubTab('monthly')">📊 Monthly Reports</button>
           <button class="tab-btn" data-nav="more" onclick="App.openMoreSettings()">⚙️ More & Settings</button>
         `;
@@ -387,7 +449,7 @@ const App = {
           <button class="mobile-nav-item" data-nav="leaves" onclick="App.switchHodSubTab('leaves')">
             <span class="icon">🏖️</span><span>Leaves</span>
           </button>
-          <button class="mobile-nav-item" data-nav="checkin" onclick="App.triggerStaffDailyCheckIn()">
+          <button class="mobile-nav-item" data-nav="myattendance" onclick="App.switchHodSubTab('myattendance')">
             <span class="icon">📸</span><span>My CheckIn</span>
           </button>
           <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
@@ -458,71 +520,12 @@ const App = {
 
       // Today's Check-In / Check-Out Status
       const checkIn = data.today_check_in || data.todayAttendance;
-      const statusBadge = document.getElementById('staffAttendanceStatusBadge');
-      const checkInTimeEl = document.getElementById('staffCheckInTime');
-      const checkOutTimeEl = document.getElementById('staffCheckOutTime');
-      const inBtn = document.getElementById('staffCheckInBtn');
-      const outBtn = document.getElementById('staffCheckOutBtn');
-      const gpsStatusIn = document.getElementById('staffGpsStatusIn');
-      const faceStatusIn = document.getElementById('staffFaceStatusIn');
-
-      if (checkIn) {
-        if (checkIn.check_out_time) {
-          if (statusBadge) {
-            statusBadge.className = 'status-badge status-present';
-            statusBadge.textContent = 'Checked Out (Done)';
-          }
-          if (inBtn) inBtn.disabled = true;
-          if (outBtn) outBtn.disabled = true;
-        } else {
-          if (statusBadge) {
-            statusBadge.className = 'status-badge status-present';
-            statusBadge.textContent = (checkIn.status || 'present').toUpperCase();
-          }
-          if (inBtn) inBtn.disabled = true;
-          if (outBtn) outBtn.disabled = false;
-        }
-
-        if (checkInTimeEl) checkInTimeEl.textContent = this.formatTime(checkIn.check_in_time);
-        if (checkOutTimeEl) checkOutTimeEl.textContent = checkIn.check_out_time ? this.formatTime(checkIn.check_out_time) : '--:--';
-        if (gpsStatusIn) gpsStatusIn.textContent = checkIn.check_in_gps_verified ? '✓ GPS: Verified (100m Campus)' : '✓ GPS Verified';
-        if (faceStatusIn) faceStatusIn.textContent = checkIn.check_in_face_verified ? '✓ Face: Biometrically Matched' : '✓ Face Verified';
-      } else {
-        if (statusBadge) {
-          statusBadge.className = 'status-badge status-pending';
-          statusBadge.textContent = 'Not Checked In';
-        }
-        if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
-        if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
-        if (gpsStatusIn) gpsStatusIn.textContent = 'GPS: Pending Check-In';
-        if (faceStatusIn) faceStatusIn.textContent = 'Face: Pending Check-In';
-        if (inBtn) inBtn.disabled = false;
-        if (outBtn) outBtn.disabled = true;
-      }
+      this.renderBiometricCard('staff', checkIn);
 
       // Leave Balances (remaining balance = total - used)
       const lb = data.leave_balances || data.leaveBalance;
-      if (lb) {
-        const cl = document.getElementById('staffLeaveCL');
-        const ml = document.getElementById('staffLeaveML');
-        const od = document.getElementById('staffLeaveOD');
-        const per = document.getElementById('staffLeavePER');
-        if (cl) cl.textContent = Math.max(0, (lb.casual_leave ?? 12) - (lb.used_casual ?? 0));
-        if (ml) ml.textContent = Math.max(0, (lb.medical_leave ?? 10) - (lb.used_medical ?? 0));
-        if (od) od.textContent = Math.max(0, (lb.on_duty ?? 15) - (lb.used_on_duty ?? 0));
-        if (per) per.textContent = Math.max(0, (lb.permissions ?? 6) - (lb.used_permissions ?? 0));
-      }
-
-      const activeLeaveBanner = document.getElementById('staffActiveLeaveBanner');
       const activeLeave = data.active_leave || data.activeLeaveToday;
-      if (activeLeaveBanner) {
-        if (activeLeave) {
-          activeLeaveBanner.style.display = 'block';
-          activeLeaveBanner.innerHTML = `<strong>🏖️ Active Leave Today:</strong> ${this.escapeHtml(activeLeave.leave_type)} (${activeLeave.from_date} to ${activeLeave.to_date}) - <em>${this.escapeHtml(activeLeave.reason)}</em>`;
-        } else {
-          activeLeaveBanner.style.display = 'none';
-        }
-      }
+      this.renderLeaveBalancesCard('staff', lb, activeLeave);
 
       // Populate Department & Class dropdowns directly from response (zero extra API call!)
       this.departmentsCache = data.departments || [];
@@ -530,34 +533,147 @@ const App = {
       this.populatePeriodDropdowns();
 
       // Render Today's Logged Periods immediately
-      this.renderStaffMyPeriodLogs(data.myTodayLogs || []);
+      this.renderMyPeriodLogs('staffMyLogsTableBody', data.myTodayLogs || []);
 
       // Render Recent History immediately
-      this.renderStaffHistory(data.recent_history || data.recentHistory || []);
+      this.renderAttendanceHistory('staffHistoryTableBody', data.recent_history || data.recentHistory || []);
 
       // Load Calendar & Leave History concurrently without blocking UI
       Promise.all([
         this.renderStaffCalendar(),
-        this.loadStaffMyLeaves()
+        this.loadMyLeavesList('staffMyLeavesList')
       ]).catch(() => {});
     } catch (err) {
       this.showToast('Failed to load staff dashboard: ' + err.message, 'error');
     }
   },
 
-  populatePeriodDropdowns() {
-    const deptSelect = document.getElementById('periodDeptSelect');
-    if (deptSelect) {
-      const currentVal = deptSelect.value;
-      deptSelect.innerHTML = '<option value="">-- Select Department --</option>' +
-        this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)} (${this.escapeHtml(d.code)})</option>`).join('');
-      if (currentVal) deptSelect.value = currentVal;
+  renderBiometricCard(prefix, checkIn) {
+    const statusBadge = document.getElementById(`${prefix}AttendanceStatusBadge`);
+    const checkInTimeEl = document.getElementById(`${prefix}CheckInTime`);
+    const checkInLateNote = document.getElementById(`${prefix}CheckInLateNote`);
+    const checkOutTimeEl = document.getElementById(`${prefix}CheckOutTime`);
+    const inBtn = document.getElementById(`${prefix}CheckInBtn`);
+    const outBtn = document.getElementById(`${prefix}CheckOutBtn`);
+    const gpsStatusIn = document.getElementById(`${prefix}GpsStatusIn`);
+    const faceStatusIn = document.getElementById(`${prefix}FaceStatusIn`);
+
+    const isHod = prefix === 'hod';
+    const quickBadge = isHod ? document.getElementById('hodQuickStatusBadge') : null;
+    const quickTime = isHod ? document.getElementById('hodQuickCheckInTime') : null;
+    const quickInBtn = isHod ? document.getElementById('hodQuickCheckInBtn') : null;
+    const quickOutBtn = isHod ? document.getElementById('hodQuickCheckOutBtn') : null;
+
+    if (checkIn && checkIn.check_in_time) {
+      const formattedIn = this.formatTime(checkIn.check_in_time);
+      const isLate = (checkIn.status || '').toLowerCase() === 'late';
+      const lateMins = checkIn.late_minutes ?? (isLate ? this.getLateMinutes(checkIn.check_in_time) : 0);
+      const lateDur = this.formatLateDuration(lateMins);
+
+      let badgeCls = 'status-present';
+      let badgeText = isLate ? `⏰ LATE • ${formattedIn}` : '✓ ON TIME';
+      if (isLate) {
+        badgeCls = 'status-late';
+      } else if (checkIn.check_out_time) {
+        badgeText = 'Checked Out (Done)';
+      }
+
+      if (statusBadge) {
+        statusBadge.className = `status-badge ${badgeCls}`;
+        statusBadge.textContent = badgeText;
+      }
+      if (quickBadge) {
+        quickBadge.className = `status-badge ${badgeCls}`;
+        quickBadge.textContent = badgeText;
+      }
+      if (quickTime) {
+        quickTime.textContent = isLate && lateDur ? `(${lateDur})` : `(${formattedIn})`;
+        quickTime.style.color = isLate ? '#B45309' : '#0F172A';
+      }
+
+      if (inBtn) inBtn.disabled = true;
+      if (outBtn) outBtn.disabled = Boolean(checkIn.check_out_time);
+      if (quickInBtn) quickInBtn.disabled = true;
+      if (quickOutBtn) quickOutBtn.disabled = Boolean(checkIn.check_out_time);
+
+      if (checkInTimeEl) checkInTimeEl.textContent = formattedIn;
+      if (checkInLateNote) {
+        if (isLate) {
+          checkInLateNote.textContent = `⏰ Late Check-In ${lateDur ? '(' + lateDur + ' after 10:10 AM)' : '(After 10:10 AM)'}`;
+          checkInLateNote.style.color = '#D97706';
+        } else {
+          checkInLateNote.textContent = '✓ On-Time (09:50 AM – 10:10 AM Window)';
+          checkInLateNote.style.color = '#059669';
+        }
+      }
+      if (checkOutTimeEl) checkOutTimeEl.textContent = checkIn.check_out_time ? this.formatTime(checkIn.check_out_time) : '--:--';
+      if (gpsStatusIn) gpsStatusIn.textContent = checkIn.check_in_gps_verified ? '✓ GPS: Verified (100m Campus)' : '✓ GPS Verified';
+      if (faceStatusIn) faceStatusIn.textContent = checkIn.check_in_face_verified ? '✓ Face: Biometrically Matched' : '✓ Face Verified';
+    } else {
+      if (statusBadge) {
+        statusBadge.className = 'status-badge status-pending';
+        statusBadge.textContent = 'Not Checked In';
+      }
+      if (quickBadge) {
+        quickBadge.className = 'status-badge status-pending';
+        quickBadge.textContent = 'Not Checked In';
+      }
+      if (quickTime) quickTime.textContent = '';
+      if (checkInTimeEl) checkInTimeEl.textContent = '--:--';
+      if (checkInLateNote) {
+        checkInLateNote.textContent = 'Window: 09:50 AM – 10:10 AM';
+        checkInLateNote.style.color = '#64748B';
+      }
+      if (checkOutTimeEl) checkOutTimeEl.textContent = '--:--';
+      if (gpsStatusIn) gpsStatusIn.textContent = 'GPS: Pending Check-In';
+      if (faceStatusIn) faceStatusIn.textContent = 'Face: Pending Check-In';
+      if (inBtn) inBtn.disabled = false;
+      if (outBtn) outBtn.disabled = true;
+      if (quickInBtn) quickInBtn.disabled = false;
+      if (quickOutBtn) quickOutBtn.disabled = true;
     }
   },
 
-  handlePeriodDeptChange() {
-    const deptSelect = document.getElementById('periodDeptSelect');
-    const classSelect = document.getElementById('periodClassSelect');
+  renderLeaveBalancesCard(prefix, lb, activeLeave) {
+    if (lb) {
+      const cl = document.getElementById(`${prefix}LeaveCL`);
+      const ml = document.getElementById(`${prefix}LeaveML`);
+      const od = document.getElementById(`${prefix}LeaveOD`);
+      const per = document.getElementById(`${prefix}LeavePER`);
+      if (cl) cl.textContent = Math.max(0, (lb.casual_leave ?? 12) - (lb.used_casual ?? 0));
+      if (ml) ml.textContent = Math.max(0, (lb.medical_leave ?? 10) - (lb.used_medical ?? 0));
+      if (od) od.textContent = Math.max(0, (lb.on_duty ?? 15) - (lb.used_on_duty ?? 0));
+      if (per) per.textContent = Math.max(0, (lb.permissions ?? 6) - (lb.used_permissions ?? 0));
+    }
+
+    const activeLeaveBanner = document.getElementById(`${prefix}ActiveLeaveBanner`);
+    if (activeLeaveBanner) {
+      if (activeLeave) {
+        activeLeaveBanner.style.display = 'block';
+        activeLeaveBanner.innerHTML = `<strong>🏖️ Active Leave Today:</strong> ${this.escapeHtml(activeLeave.leave_type)} (${activeLeave.from_date} to ${activeLeave.to_date}) - <em>${this.escapeHtml(activeLeave.reason)}</em>`;
+      } else {
+        activeLeaveBanner.style.display = 'none';
+      }
+    }
+  },
+
+  populatePeriodDropdowns() {
+    const optionsHtml = '<option value="">-- Select Department --</option>' +
+      this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)} (${this.escapeHtml(d.code)})</option>`).join('');
+
+    ['periodDeptSelect', 'hodPeriodDeptSelect'].forEach(id => {
+      const deptSelect = document.getElementById(id);
+      if (deptSelect) {
+        const currentVal = deptSelect.value;
+        deptSelect.innerHTML = optionsHtml;
+        if (currentVal) deptSelect.value = currentVal;
+      }
+    });
+  },
+
+  handlePeriodDeptChange(mode = 'staff') {
+    const deptSelect = document.getElementById(mode === 'hod' ? 'hodPeriodDeptSelect' : 'periodDeptSelect');
+    const classSelect = document.getElementById(mode === 'hod' ? 'hodPeriodClassSelect' : 'periodClassSelect');
     if (!deptSelect || !classSelect) return;
 
     const deptId = parseInt(deptSelect.value, 10);
@@ -571,6 +687,14 @@ const App = {
     }
   },
 
+  handlePeriodNumberChange(mode = 'staff') {
+    const numEl = document.getElementById(mode === 'hod' ? 'hodPeriodNumberSelect' : 'periodNumberSelect');
+    const timeEl = document.getElementById(mode === 'hod' ? 'hodPeriodTimeInput' : 'periodTimeInput');
+    if (!numEl || !timeEl) return;
+    const slot = this.PERIOD_TIME_SLOTS[numEl.value] || '';
+    if (slot) timeEl.placeholder = `Auto: ${slot}`;
+  },
+
   switchStaffTab(tab) {
     this.staffCurrentTab = tab;
     this.hideAllViews();
@@ -579,7 +703,7 @@ const App = {
     this.setActiveNavTab(tab);
 
     if (tab === 'calendar') {
-      const calEl = document.querySelector('.calendar-container');
+      const calEl = document.querySelector('#staffDashboardView .calendar-container');
       if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (tab === 'duty') {
       const formEl = document.getElementById('periodLogForm');
@@ -596,28 +720,30 @@ const App = {
     }
   },
 
-  async loadStaffMyLeaves() {
+  async loadMyLeavesList(containerId = 'staffMyLeavesList') {
     try {
       const res = await API.getMyLeaves();
-      const container = document.getElementById('staffMyLeavesList');
+      const container = document.getElementById(containerId);
       if (!container) return;
 
-      const leaves = (res.leaves || []).slice(0, 5);
+      const leaves = (res.leaves || []).slice(0, 6);
       if (leaves.length === 0) {
         container.innerHTML = '';
         return;
       }
 
       container.innerHTML = `
-        <div style="font-size:11px; font-weight:800; color:#64748B; text-transform:uppercase; margin-bottom:6px;">Recent Leave Applications:</div>
+        <div style="font-size:11px; font-weight:800; color:#64748B; text-transform:uppercase; margin-bottom:6px;">My Leave Applications & Status:</div>
         <div style="display:flex; flex-direction:column; gap:6px;">
           ${leaves.map(l => {
             const st = (l.status || 'pending').toLowerCase();
             const badgeCls = st === 'approved' ? 'status-present' : (st === 'rejected' ? 'status-absent' : 'status-pending');
+            const reviewer = l.reviewer_name || l.reviewed_by_name;
             return `
-              <div style="display:flex; justify-content:space-between; align-items:center; background:#FAF9F9; border:1px solid #F1F5F9; border-radius:8px; padding:8px 10px; font-size:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FAF9F9; border:1px solid #F1F5F9; border-radius:8px; padding:8px 10px; font-size:12px;">
                 <div>
                   <strong>${this.escapeHtml(l.leave_type.toUpperCase())}</strong> • ${l.from_date} to ${l.to_date}
+                  ${reviewer ? `<div style="font-size:11px; color:#475569;">By ${this.escapeHtml(reviewer)}</div>` : ''}
                   ${l.remarks ? `<div style="font-size:11px; color:#64748B;">Remarks: ${this.escapeHtml(l.remarks)}</div>` : ''}
                 </div>
                 <span class="status-badge ${badgeCls}">${st.toUpperCase()}</span>
@@ -627,6 +753,10 @@ const App = {
         </div>
       `;
     } catch (e) {}
+  },
+
+  loadStaffMyLeaves() {
+    return this.loadMyLeavesList('staffMyLeavesList');
   },
 
   // -------------------------------------------------------------
@@ -649,13 +779,15 @@ const App = {
       const res = await API.getAttendanceCalendar(this.calendarMonth, this.calendarYear);
       this.calendarData = res.calendar || res.calendarDays || [];
 
-      const titleEl = document.getElementById('staffCalendarMonthYear');
+      const isHod = this.currentUser && this.currentUser.role === 'hod';
+      const titleEl = document.getElementById(isHod ? 'hodCalendarMonthYear' : 'staffCalendarMonthYear');
+      const gridEl = document.getElementById(isHod ? 'hodCalendarGrid' : 'staffCalendarGrid');
+
       if (titleEl) {
         const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
         titleEl.textContent = `${monthNames[this.calendarMonth - 1]} ${this.calendarYear}`;
       }
 
-      const gridEl = document.getElementById('staffCalendarGrid');
       if (!gridEl) return;
 
       const firstDayOfMonth = new Date(this.calendarYear, this.calendarMonth - 1, 1).getDay();
@@ -666,7 +798,7 @@ const App = {
         cellsHtml += `<div class="calendar-cell other-month"></div>`;
       }
 
-      const todayStr = new Date().toISOString().substring(0, 10);
+      const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
       for (let day = 1; day <= daysInMonth; day++) {
         const dayStr = `${this.calendarYear}-${String(this.calendarMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -726,6 +858,9 @@ const App = {
     const det = record && record.details ? record.details : record;
 
     if (record && record.status !== 'pending' && record.status !== 'absent' && record.status !== 'holiday') {
+      const isLate = (record.status || '').toLowerCase() === 'late';
+      const lateMins = det && det.late_minutes ? det.late_minutes : (isLate && det?.check_in_time ? this.getLateMinutes(det.check_in_time) : 0);
+      const lateDur = this.formatLateDuration(lateMins);
       content.innerHTML = `
         <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px;">
           <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
@@ -734,11 +869,11 @@ const App = {
           </div>
           <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
             <span style="color:#64748B;">Attendance Status:</span>
-            <span class="status-badge status-present">${this.escapeHtml((record.status || '').toUpperCase())}</span>
+            <span class="status-badge ${isLate ? 'status-late' : 'status-present'}">${isLate ? 'LATE CHECK-IN' : this.escapeHtml((record.status || '').toUpperCase())}</span>
           </div>
           <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
             <span style="color:#64748B;">Check-In:</span>
-            <strong>${det && det.check_in_time ? this.formatTime(det.check_in_time) : 'Not recorded'}</strong>
+            <strong style="color:${isLate ? '#D97706' : '#0F172A'};">${det && det.check_in_time ? this.formatTime(det.check_in_time) + (lateDur ? ' (' + lateDur + ')' : '') : 'Not recorded'}</strong>
           </div>
           <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
             <span style="color:#64748B;">Check-Out:</span>
@@ -775,15 +910,19 @@ const App = {
   // -------------------------------------------------------------
   // Class Period Duty Management (with Photo Compression)
   // -------------------------------------------------------------
-  async handlePeriodPhotoSelect(event) {
+  async handlePeriodPhotoSelect(event, mode = 'staff') {
     const file = event.target.files[0];
     if (!file) return;
 
     try {
       const compressed = await this.compressImage(file, 900, 0.72);
-      this.periodPhotoBase64 = compressed;
-      const previewBox = document.getElementById('periodPhotoPreviewBox');
-      const previewImg = document.getElementById('periodPhotoPreview');
+      if (mode === 'hod') {
+        this.hodPeriodPhotoBase64 = compressed;
+      } else {
+        this.periodPhotoBase64 = compressed;
+      }
+      const previewBox = document.getElementById(mode === 'hod' ? 'hodPeriodPhotoPreviewBox' : 'periodPhotoPreviewBox');
+      const previewImg = document.getElementById(mode === 'hod' ? 'hodPeriodPhotoPreview' : 'periodPhotoPreview');
       if (previewImg) previewImg.src = compressed;
       if (previewBox) previewBox.style.display = 'block';
     } catch (err) {
@@ -791,25 +930,27 @@ const App = {
     }
   },
 
-  snapPeriodPhotoCamera() {
-    const input = document.getElementById('periodPhotoInput');
+  snapPeriodPhotoCamera(mode = 'staff') {
+    const input = document.getElementById(mode === 'hod' ? 'hodPeriodPhotoInput' : 'periodPhotoInput');
     if (input) {
       input.setAttribute('capture', 'environment');
       input.click();
     }
   },
 
-  async handlePeriodLogSubmit(e) {
+  async handlePeriodLogSubmit(e, mode = 'staff') {
     if (e && e.preventDefault) e.preventDefault();
 
-    const deptSelect = document.getElementById('periodDeptSelect');
-    const classSelect = document.getElementById('periodClassSelect');
-    const periodNumber = document.getElementById('periodNumberSelect').value;
-    const subject = document.getElementById('periodSubjectInput').value.trim();
-    const lessonTopic = document.getElementById('periodLessonTopic').value.trim();
-    const periodTime = document.getElementById('periodTimeInput').value.trim();
-    const lessonSummary = document.getElementById('periodLessonSummary').value.trim();
-    const submitBtn = document.getElementById('periodSubmitBtn');
+    const isHod = mode === 'hod';
+    const deptSelect = document.getElementById(isHod ? 'hodPeriodDeptSelect' : 'periodDeptSelect');
+    const classSelect = document.getElementById(isHod ? 'hodPeriodClassSelect' : 'periodClassSelect');
+    const periodNumber = document.getElementById(isHod ? 'hodPeriodNumberSelect' : 'periodNumberSelect').value;
+    const subject = document.getElementById(isHod ? 'hodPeriodSubjectInput' : 'periodSubjectInput').value.trim();
+    const lessonTopic = document.getElementById(isHod ? 'hodPeriodLessonTopic' : 'periodLessonTopic').value.trim();
+    const periodTime = document.getElementById(isHod ? 'hodPeriodTimeInput' : 'periodTimeInput').value.trim();
+    const lessonSummary = document.getElementById(isHod ? 'hodPeriodLessonSummary' : 'periodLessonSummary').value.trim();
+    const submitBtn = document.getElementById(isHod ? 'hodPeriodSubmitBtn' : 'periodSubmitBtn');
+    const photoBase64 = isHod ? this.hodPeriodPhotoBase64 : this.periodPhotoBase64;
 
     if (!deptSelect.value || !classSelect.value || !subject || !lessonTopic || !lessonSummary) {
       this.showToast('Please fill all mandatory class duty fields', 'error');
@@ -822,6 +963,7 @@ const App = {
     }
 
     try {
+      const defaultTime = this.PERIOD_TIME_SLOTS[String(periodNumber)] || undefined;
       await API.submitPeriodLog({
         departmentId: parseInt(deptSelect.value, 10),
         classId: parseInt(classSelect.value, 10),
@@ -829,23 +971,27 @@ const App = {
         subjectName: subject,
         lessonTopic,
         lessonSummary,
-        startTime: periodTime || undefined,
-        lessonPhoto: this.periodPhotoBase64 || null
+        startTime: periodTime || defaultTime,
+        lessonPhoto: photoBase64 || null
       });
 
       this.showToast('Class period duty log recorded successfully!', 'success');
-      document.getElementById('periodLogForm').reset();
-      const previewBox = document.getElementById('periodPhotoPreviewBox');
+      document.getElementById(isHod ? 'hodPeriodLogForm' : 'periodLogForm').reset();
+      const previewBox = document.getElementById(isHod ? 'hodPeriodPhotoPreviewBox' : 'periodPhotoPreviewBox');
       if (previewBox) previewBox.style.display = 'none';
-      this.periodPhotoBase64 = null;
+      if (isHod) this.hodPeriodPhotoBase64 = null;
+      else this.periodPhotoBase64 = null;
 
       await this.loadMyPeriodLogs();
+      if (isHod || (this.currentUser && this.currentUser.role === 'hod')) {
+        await this.loadHodDashboard();
+      }
     } catch (err) {
       this.showToast(err.message, 'error');
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = '<span>🚀 Submit Class Period Duty</span>';
+        submitBtn.innerHTML = `<span>🚀 ${isHod ? 'Submit My Class Period Duty' : 'Submit Class Period Duty'}</span>`;
       }
     }
   },
@@ -853,12 +999,13 @@ const App = {
   async loadMyPeriodLogs() {
     try {
       const res = await API.getMyPeriodLogs();
-      this.renderStaffMyPeriodLogs(res.logs || []);
+      const tbodyId = (this.currentUser && this.currentUser.role === 'hod') ? 'hodMyLogsTableBody' : 'staffMyLogsTableBody';
+      this.renderMyPeriodLogs(tbodyId, res.logs || []);
     } catch (e) {}
   },
 
-  renderStaffMyPeriodLogs(logs) {
-    const tbody = document.getElementById('staffMyLogsTableBody');
+  renderMyPeriodLogs(tbodyId, logs) {
+    const tbody = document.getElementById(tbodyId);
     if (!tbody) return;
 
     if (!logs || logs.length === 0) {
@@ -868,13 +1015,14 @@ const App = {
 
     tbody.innerHTML = logs.map(log => {
       const photo = log.lesson_photo || log.photo_proof;
-      const cacheKey = photo ? this.cachePhoto(`staff_duty_${log.id}`, photo, `Period ${log.period_number} Proof`, `Subject: ${this.escapeHtml(log.subject_name)} (${this.escapeHtml(log.class_name)})`) : null;
+      const cacheKey = photo ? this.cachePhoto(`my_duty_${log.id}`, photo, `Period ${log.period_number} Proof`, `Subject: ${this.escapeHtml(log.subject_name)} (${this.escapeHtml(log.class_name)})`) : null;
+      const timeLabel = log.period_time || log.start_time || this.PERIOD_TIME_SLOTS[String(log.period_number)] || '-';
       return `
         <tr>
           <td><span class="role-tag" style="background:#B91C1C; color:#fff;">Period ${log.period_number}</span></td>
           <td><strong>${this.escapeHtml(log.department_name || '-')}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(log.class_name || '-')}</span></td>
           <td><strong>${this.escapeHtml(log.subject_name || '-')}</strong></td>
-          <td style="font-size:11px; white-space:nowrap;">${this.escapeHtml(log.period_time || log.start_time || '-')}</td>
+          <td style="font-size:11px; white-space:nowrap;">${this.escapeHtml(timeLabel)}</td>
           <td style="font-size:12px; max-width:240px;">
             <strong>${this.escapeHtml(log.lesson_topic || '')}</strong><br>
             <span style="color:#64748B;">${this.escapeHtml(log.lesson_summary || '')}</span>
@@ -892,8 +1040,8 @@ const App = {
     }).join('');
   },
 
-  renderStaffHistory(history) {
-    const tbody = document.getElementById('staffHistoryTableBody');
+  renderAttendanceHistory(tbodyId, history) {
+    const tbody = document.getElementById(tbodyId);
     if (!tbody) return;
 
     if (!history || history.length === 0) {
@@ -901,18 +1049,27 @@ const App = {
       return;
     }
 
-    tbody.innerHTML = history.map(r => `
-      <tr>
-        <td><strong>${r.date}</strong></td>
-        <td>${this.formatTime(r.check_in_time)}</td>
-        <td>${r.check_out_time ? this.formatTime(r.check_out_time) : '-'}</td>
-        <td>${r.working_hours ? r.working_hours + ' hrs' : '-'}</td>
-        <td style="font-size:11px; color:#059669;">
-          ${r.check_in_gps_verified ? '✓ 100m GPS' : 'GPS'} • ${r.check_in_face_verified ? '✓ Face' : 'Face'}
-        </td>
-        <td><span class="status-badge status-present">${(r.status || 'present').toUpperCase()}</span></td>
-      </tr>
-    `).join('');
+    tbody.innerHTML = history.map(r => {
+      const isLate = (r.status || '').toLowerCase() === 'late';
+      const checkInDisp = this.formatTime(r.check_in_time);
+      const lateMins = r.late_minutes ?? (isLate ? this.getLateMinutes(r.check_in_time) : 0);
+      const lateDur = this.formatLateDuration(lateMins);
+      return `
+        <tr>
+          <td><strong>${r.date}</strong></td>
+          <td style="font-weight:700; color:${isLate ? '#D97706' : '#0F172A'};">
+            ${checkInDisp}
+            ${isLate && lateDur ? `<div style="font-size:10px; color:#D97706;">${lateDur}</div>` : ''}
+          </td>
+          <td>${r.check_out_time ? this.formatTime(r.check_out_time) : '-'}</td>
+          <td>${r.working_hours ? r.working_hours + ' hrs' : '-'}</td>
+          <td style="font-size:11px; color:#059669;">
+            ${r.check_in_gps_verified ? '✓ 100m GPS' : 'GPS'} • ${r.check_in_face_verified ? '✓ Face' : 'Face'}
+          </td>
+          <td><span class="status-badge ${isLate ? 'status-late' : 'status-present'}">${isLate ? 'LATE (' + checkInDisp + ')' : (r.status || 'present').replace('_', ' ').toUpperCase()}</span></td>
+        </tr>
+      `;
+    }).join('');
   },
 
   // -------------------------------------------------------------
@@ -1138,11 +1295,14 @@ const App = {
   },
 
   // -------------------------------------------------------------
-  // Dedicated HOD Dashboard (Department-Isolated)
+  // Dedicated HOD Dashboard (Department Monitoring + Personal Duty)
   // -------------------------------------------------------------
   async loadHodDashboard() {
     try {
-      const data = await API.getHodDashboard();
+      const [data, staffData] = await Promise.all([
+        API.getHodDashboard(),
+        API.getStaffDashboard().catch(() => ({}))
+      ]);
       if (data.hod) {
         this.currentUser = { ...this.currentUser, ...data.hod };
         localStorage.setItem(API.USER_KEY, JSON.stringify(this.currentUser));
@@ -1159,6 +1319,17 @@ const App = {
         photoEl.src = hod.profile_photo || hod.photo_url;
       }
 
+      // Render HOD Personal Biometric Attendance, Duty Dropdowns, Balances & History
+      const hodCheckIn = data.hodTodayAttendance || staffData.today_check_in || staffData.todayAttendance || null;
+      this.renderBiometricCard('hod', hodCheckIn);
+      this.renderLeaveBalancesCard('hod', staffData.leave_balances || staffData.leaveBalance, staffData.active_leave || staffData.activeLeaveToday);
+
+      this.departmentsCache = staffData.departments || this.departmentsCache || [];
+      this.classesCache = staffData.classes || this.classesCache || [];
+      this.populatePeriodDropdowns();
+      this.renderMyPeriodLogs('hodMyLogsTableBody', staffData.myTodayLogs || []);
+      this.renderAttendanceHistory('hodHistoryTableBody', staffData.recent_history || staffData.recentHistory || []);
+
       const m = data.metrics || {};
       const totalStaffEl = document.getElementById('hodMetricTotalStaff');
       const presentEl = document.getElementById('hodMetricPresent');
@@ -1172,14 +1343,21 @@ const App = {
       if (lateEl) lateEl.textContent = m.lateToday ?? m.late_arrivals ?? 0;
       if (workingEl) workingEl.textContent = m.currentlyWorking ?? m.working_now ?? 0;
 
-      const pendingLeaves = data.pendingLeaves || data.pending_leaves || [];
+      const deptLeaves = data.deptLeaves || data.pendingLeaves || data.pending_leaves || [];
+      const pendingLeavesCount = (data.pendingLeaves || data.pending_leaves || []).length;
       const countEl = document.getElementById('hodPendingLeaveCount');
-      if (countEl) countEl.textContent = pendingLeaves.length;
+      if (countEl) countEl.textContent = pendingLeavesCount;
 
+      this.renderLateCheckInsList('hodLateCheckInsList', data.lateCheckIns || [], 'No late check-ins recorded in department today.');
       this.renderHodStaffTable(data.staffList || data.department_staff || []);
       this.renderHodDutyTable(data.todayDutyLogs || data.today_duties || []);
-      this.renderHodPendingLeaves(pendingLeaves);
+      this.renderHodPendingLeaves(deptLeaves);
       this.renderHodMonthlyReport(data.monthlyReport || data.monthly_report || []);
+
+      Promise.all([
+        this.renderStaffCalendar(),
+        this.loadMyLeavesList('hodMyLeavesList')
+      ]).catch(() => {});
     } catch (err) {
       this.showToast('Failed to load HOD dashboard: ' + err.message, 'error');
     }
@@ -1196,7 +1374,7 @@ const App = {
     const banner = document.getElementById('hodOverviewBanner');
     if (banner) banner.style.display = (tab === 'attendance') ? 'block' : 'none';
 
-    ['attendance', 'duty', 'leaves', 'monthly'].forEach(t => {
+    ['attendance', 'myattendance', 'duty', 'leaves', 'monthly'].forEach(t => {
       const el = document.getElementById('hodSubTab' + t.charAt(0).toUpperCase() + t.slice(1));
       const btn = document.getElementById('hodTabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
       if (el) el.style.display = (t === tab) ? 'block' : 'none';
@@ -1207,6 +1385,35 @@ const App = {
     });
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+
+  renderLateCheckInsList(containerId, list, emptyMsg) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+
+    if (!list || list.length === 0) {
+      el.innerHTML = `<span style="color:#92400E;">${this.escapeHtml(emptyMsg)}</span>`;
+      return;
+    }
+
+    el.innerHTML = `<div style="display:flex; flex-direction:column; gap:6px;">` + list.map(item => {
+      const tDisp = item.check_in_time_12hr || this.formatTime(item.check_in_time);
+      const lateMins = item.late_minutes ?? this.getLateMinutes(item.check_in_time);
+      const lateDur = this.formatLateDuration(lateMins);
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#FFFFFF; border:1px solid #FDE68A; border-radius:8px; padding:8px 10px;">
+          <div>
+            <strong style="color:#0F172A;">${this.escapeHtml(item.full_name)}</strong>
+            ${item.role ? `<span class="role-tag" style="margin-left:4px; background:${item.role === 'hod' ? '#B91C1C' : '#475569'};">${this.escapeHtml(item.role.toUpperCase())}</span>` : ''}
+            <span style="font-size:11px; color:#64748B; display:block;">${this.escapeHtml(item.department_name || item.designation || 'Faculty')}</span>
+          </div>
+          <div style="text-align:right;">
+            <span class="status-badge status-late">⏰ ${this.escapeHtml(tDisp)}</span>
+            ${lateDur ? `<div style="font-size:10px; font-weight:700; color:#B45309; margin-top:2px;">${this.escapeHtml(lateDur)} (past 10:10 AM)</div>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('') + `</div>`;
   },
 
   renderHodStaffTable(staffList) {
@@ -1220,6 +1427,10 @@ const App = {
 
     tbody.innerHTML = staffList.map(s => {
       const st = s.status || s.attendance_status || (s.check_in_time ? 'present' : 'not_checked_in');
+      const isLate = st === 'late';
+      const checkInDisp = s.check_in_time ? this.formatTime(s.check_in_time) : '';
+      const lateMins = s.late_minutes ?? (isLate ? this.getLateMinutes(s.check_in_time) : 0);
+      const lateDur = this.formatLateDuration(lateMins);
       return `
         <tr>
           <td>
@@ -1232,7 +1443,9 @@ const App = {
             </div>
           </td>
           <td>${this.escapeHtml(s.designation || 'Assistant Professor')}</td>
-          <td>${s.check_in_time ? this.formatTime(s.check_in_time) : '<span style="color:#94A3B8;">--:--</span>'}</td>
+          <td style="font-weight:700; color:${isLate ? '#D97706' : '#0F172A'};">
+            ${s.check_in_time ? checkInDisp + (isLate && lateDur ? `<div style="font-size:10px; color:#B45309;">${lateDur}</div>` : '') : '<span style="color:#94A3B8;">--:--</span>'}
+          </td>
           <td>${s.check_out_time ? this.formatTime(s.check_out_time) : '<span style="color:#94A3B8;">--:--</span>'}</td>
           <td style="font-size:11px;">
             ${s.check_in_gps_verified ? '<span style="color:#059669;">✓ 100m Campus</span>' : '<span style="color:#94A3B8;">Pending</span>'}
@@ -1242,7 +1455,7 @@ const App = {
           </td>
           <td>
             ${s.check_in_time ?
-              `<span class="status-badge status-present">${this.escapeHtml(st.toUpperCase())}</span>` :
+              `<span class="status-badge ${isLate ? 'status-late' : 'status-present'}">${isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace('_', ' ').toUpperCase())}</span>` :
               `<span class="status-badge status-pending">NOT CHECKED IN</span>`}
           </td>
         </tr>
@@ -1265,7 +1478,10 @@ const App = {
       return `
         <tr>
           <td><span class="role-tag" style="background:#B91C1C; color:#fff;">Period ${d.period_number}</span></td>
-          <td><strong>${this.escapeHtml(d.staff_name)}</strong></td>
+          <td>
+            <strong>${this.escapeHtml(d.staff_name)}</strong>
+            ${d.staff_role === 'hod' ? '<span class="role-tag" style="background:#B91C1C; margin-left:4px;">HOD</span>' : ''}
+          </td>
           <td>${this.escapeHtml(d.class_name || '-')}</td>
           <td><strong>${this.escapeHtml(d.subject_name || '-')}</strong></td>
           <td style="font-size:12px;">
@@ -1289,12 +1505,13 @@ const App = {
     if (!tbody) return;
 
     if (!leaves || leaves.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:16px; color:#64748B;">No pending leave applications.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:16px; color:#64748B;">No department leave applications found.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = leaves.map(l => {
-      this._leaveCache[l.id] = l;
+      const st = (l.status || 'pending').toLowerCase();
+      const badgeCls = st === 'approved' ? 'status-present' : (st === 'rejected' ? 'status-absent' : 'status-pending');
       return `
         <tr>
           <td><strong>${this.escapeHtml(l.staff_name)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(l.staff_username || l.designation || '')}</span></td>
@@ -1303,9 +1520,8 @@ const App = {
           <td>${l.to_date}</td>
           <td style="font-size:12px;">${this.escapeHtml(l.reason)}</td>
           <td>
-            <button class="btn btn-primary btn-sm" onclick="App.openReviewLeaveById(${l.id})">
-              <span>⚖️ Review</span>
-            </button>
+            <span class="status-badge ${badgeCls}">${st === 'pending' ? 'PENDING ADMIN' : st.toUpperCase()}</span>
+            ${l.reviewed_by_name ? `<div style="font-size:10px; color:#64748B; margin-top:3px;">By ${this.escapeHtml(l.reviewed_by_name)}</div>` : ''}
           </td>
         </tr>
       `;
@@ -1367,6 +1583,7 @@ const App = {
       setMetric('adminMetricWorkingNow', st.staffCurrentlyWorking ?? st.currently_working ?? 0);
 
       this.adminCheckInsCache = data.staffCheckIns || data.staff_attendance_today || [];
+      this.renderLateCheckInsList('adminLateCheckInsList', data.lateCheckIns || [], 'No late check-ins today! All checked-in faculty arrived within 09:50 AM – 10:10 AM.');
       this.renderAdminTodayStaff(this.adminCheckInsCache);
       this.renderAdminRecentActivities(data.recentActivities || data.recent_activities || []);
 
@@ -1449,7 +1666,11 @@ const App = {
 
     tbody.innerHTML = logs.map(l => {
       const st = l.status || (l.check_in_time ? 'present' : 'not_checked_in');
-      const badgeCls = l.check_in_time ? 'status-present' : 'status-pending';
+      const isLate = st === 'late';
+      const badgeCls = !l.check_in_time ? 'status-pending' : (isLate ? 'status-late' : 'status-present');
+      const checkInDisp = l.check_in_time ? this.formatTime(l.check_in_time) : '-';
+      const lateMins = l.late_minutes ?? (isLate ? this.getLateMinutes(l.check_in_time) : 0);
+      const lateDur = this.formatLateDuration(lateMins);
       return `
         <tr>
           <td>
@@ -1458,12 +1679,15 @@ const App = {
           </td>
           <td><span class="role-tag" style="background:${l.role === 'hod' ? '#B91C1C' : '#475569'};">${this.escapeHtml((l.role || 'staff').toUpperCase())}</span></td>
           <td>${this.escapeHtml(l.department_name || '-')}</td>
-          <td>${l.check_in_time ? this.formatTime(l.check_in_time) : '-'}</td>
+          <td style="font-weight:700; color:${isLate ? '#D97706' : '#0F172A'};">
+            ${checkInDisp}
+            ${isLate && lateDur ? `<div style="font-size:10px; color:#B45309;">${lateDur}</div>` : ''}
+          </td>
           <td>${l.check_out_time ? this.formatTime(l.check_out_time) : '-'}</td>
           <td style="font-size:11px; color:${l.check_in_gps_verified ? '#059669' : '#64748B'};">
             ${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}
           </td>
-          <td><span class="status-badge ${badgeCls}">${this.escapeHtml(st.replace(/_/g, ' ').toUpperCase())}</span></td>
+          <td><span class="status-badge ${badgeCls}">${isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace(/_/g, ' ').toUpperCase())}</span></td>
         </tr>
       `;
     }).join('');
@@ -1697,35 +1921,57 @@ const App = {
   async loadAdminLeaves() {
     try {
       const res = await API.getPendingLeaves();
-      const tbody = document.getElementById('adminLeavesTableBody');
-      if (!tbody) return;
-
-      const leaves = res.leaves || res.pendingLeaves || [];
-      if (leaves.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748B;">No leave requests pending.</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = leaves.map(l => {
-        this._leaveCache[l.id] = l;
-        return `
-          <tr>
-            <td><strong>${this.escapeHtml(l.staff_name)}</strong></td>
-            <td><span class="role-tag" style="background:#475569;">${this.escapeHtml((l.role || 'staff').toUpperCase())}</span> ${this.escapeHtml(l.department_name || '')}</td>
-            <td><span class="role-tag" style="background:#2563EB; color:#fff;">${this.escapeHtml(l.leave_type.toUpperCase())}</span></td>
-            <td>${l.from_date}</td>
-            <td>${l.to_date}</td>
-            <td style="font-size:12px;">${this.escapeHtml(l.reason)}</td>
-            <td><span class="status-badge status-pending">${this.escapeHtml(l.status.toUpperCase())}</span></td>
-            <td>
-              <button class="btn btn-primary btn-sm" onclick="App.openReviewLeaveById(${l.id})">
-                <span>⚖️ Review</span>
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('');
+      this.adminLeavesCache = res.leaves || res.pendingLeaves || [];
+      this.renderAdminLeaves();
     } catch (e) {}
+  },
+
+  renderAdminLeaves() {
+    const tbody = document.getElementById('adminLeavesTableBody');
+    if (!tbody) return;
+
+    const filterEl = document.getElementById('adminFilterLeaveStatus');
+    const filterVal = filterEl ? filterEl.value : 'all';
+    const allLeaves = this.adminLeavesCache || [];
+    const leaves = filterVal === 'all'
+      ? allLeaves
+      : allLeaves.filter(l => (l.status || 'pending').toLowerCase() === filterVal);
+
+    if (leaves.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748B;">No leave requests found for selected filter.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = leaves.map(l => {
+      this._leaveCache[l.id] = l;
+      const st = (l.status || 'pending').toLowerCase();
+      const badgeCls = st === 'approved' ? 'status-present' : (st === 'rejected' ? 'status-absent' : 'status-pending');
+      return `
+        <tr>
+          <td><strong>${this.escapeHtml(l.staff_name)}</strong></td>
+          <td><span class="role-tag" style="background:${l.role === 'hod' ? '#B91C1C' : '#475569'};">${this.escapeHtml((l.role || 'staff').toUpperCase())}</span> ${this.escapeHtml(l.department_name || '')}</td>
+          <td><span class="role-tag" style="background:#2563EB; color:#fff;">${this.escapeHtml(l.leave_type.toUpperCase())}</span></td>
+          <td>${l.from_date}</td>
+          <td>${l.to_date}</td>
+          <td style="font-size:12px;">
+            ${this.escapeHtml(l.reason)}
+            ${l.remarks ? `<div style="font-size:11px; color:#64748B; margin-top:2px;">Remarks: ${this.escapeHtml(l.remarks)}</div>` : ''}
+          </td>
+          <td><span class="status-badge ${badgeCls}">${this.escapeHtml(st.toUpperCase())}</span></td>
+          <td>
+            ${st === 'pending' ? `
+              <button class="btn btn-primary btn-sm" onclick="App.openReviewLeaveById(${l.id})">
+                <span>⚖️ Approve / Reject</span>
+              </button>
+            ` : `
+              <span style="font-size:11px; color:#64748B;">
+                ${l.reviewed_by_name ? 'By ' + this.escapeHtml(l.reviewed_by_name) : 'Reviewed'}
+              </span>
+            `}
+          </td>
+        </tr>
+      `;
+    }).join('');
   },
 
   async loadAdminAcademics() {
@@ -1818,16 +2064,24 @@ const App = {
         reason
       });
 
-      this.showToast('Leave application submitted for approval!', 'success');
+      this.showToast('Leave application submitted for Admin approval!', 'success');
       this.closeApplyLeaveModal();
       document.getElementById('applyLeaveForm').reset();
-      await this.loadStaffDashboard();
+      if (this.currentUser && this.currentUser.role === 'hod') {
+        await this.loadHodDashboard();
+      } else {
+        await this.loadStaffDashboard();
+      }
     } catch (err) {
       this.showToast(err.message, 'error');
     }
   },
 
   openReviewLeaveById(leaveId) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can approve or reject leaves.', 'warning');
+      return;
+    }
     const l = this._leaveCache[leaveId];
     if (!l) return;
     this.openReviewLeaveModal(
@@ -1841,6 +2095,10 @@ const App = {
   },
 
   openReviewLeaveModal(leaveId, staffName, type, dates, reason, roleDept) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can approve or reject leaves.', 'warning');
+      return;
+    }
     this.selectedLeaveId = leaveId;
     const modal = document.getElementById('reviewLeaveModal');
     if (!modal) return;
@@ -1893,7 +2151,27 @@ const App = {
     if (moreView) moreView.style.display = 'block';
     this.setActiveNavTab('more');
 
-    if (this.currentUser) {
+    const isAdmin = this.currentUser && this.currentUser.role === 'admin';
+    const profileCard = document.getElementById('settingsProfileSummaryCard');
+    const profileMenu = document.getElementById('settingsProfileMenuItem');
+    if (profileCard) profileCard.style.display = isAdmin ? 'none' : 'block';
+    if (profileMenu) profileMenu.style.display = isAdmin ? 'none' : 'flex';
+
+    // Re-number visible Settings items cleanly (Admin: 1-9 without Profile; Staff & HOD: 1-10)
+    const container = document.getElementById('settingsItemsContainer');
+    if (container) {
+      let idx = 1;
+      container.querySelectorAll('.settings-item').forEach(item => {
+        if (item.style.display === 'none') return;
+        const titleEl = item.querySelector('.settings-title[data-base-title]');
+        if (titleEl) {
+          titleEl.textContent = `${idx}. ${titleEl.dataset.baseTitle}`;
+          idx++;
+        }
+      });
+    }
+
+    if (this.currentUser && !isAdmin) {
       const nameEl = document.getElementById('settingsProfileName');
       const desigEl = document.getElementById('settingsProfileDesig');
       const deptEl = document.getElementById('settingsProfileDept');
@@ -1985,6 +2263,7 @@ const App = {
   },
 
   async openProfileModal() {
+    if (this.currentUser && this.currentUser.role === 'admin') return;
     const modal = document.getElementById('profileModal');
     if (!modal) return;
 
