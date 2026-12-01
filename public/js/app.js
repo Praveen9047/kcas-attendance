@@ -1902,13 +1902,114 @@ const App = {
       if (nameEl) nameEl.textContent = this.currentUser.full_name || this.currentUser.username;
       if (desigEl) desigEl.textContent = `${this.currentUser.designation || 'Faculty'} • Staff ID: ${this.currentUser.username}`;
       if (deptEl) deptEl.textContent = `${this.currentUser.department_name || 'KCAS Karur'} • PIN 621301`;
-      if (photoEl && (this.currentUser.profile_photo || this.currentUser.photo_url)) {
-        photoEl.src = this.currentUser.profile_photo || this.currentUser.photo_url;
+      if (photoEl) {
+        photoEl.src = this.currentUser.profile_photo || this.currentUser.photo_url || '/icons/college-logo.png';
       }
     }
   },
 
-  openProfileModal() {
+  renderProfileModalDetails(user) {
+    const u = user || this.currentUser;
+    if (!u) return;
+
+    const roleLabels = {
+      admin: 'Master Administrator',
+      hod: 'Head of Department (HOD)',
+      staff: 'Faculty Staff'
+    };
+    const roleText = roleLabels[u.role] || (u.role || 'Faculty').toUpperCase();
+
+    const photoEl = document.getElementById('profileModalPhoto');
+    const nameEl = document.getElementById('profileModalName');
+    const roleTagEl = document.getElementById('profileModalRoleTag');
+    const desigEl = document.getElementById('profileModalDesig');
+    const statusEl = document.getElementById('profileModalStatus');
+    const detailsEl = document.getElementById('profileModalDetails');
+
+    if (photoEl) photoEl.src = u.profile_photo || u.photo_url || '/icons/college-logo.png';
+    if (nameEl) nameEl.textContent = u.full_name || u.username || 'User';
+    if (roleTagEl) roleTagEl.textContent = (u.role || 'staff').toUpperCase();
+    if (desigEl) desigEl.textContent = u.designation || roleText;
+
+    if (statusEl) {
+      const active = u.is_active !== 0;
+      statusEl.textContent = active ? '● Active Account' : '● Inactive Account';
+      statusEl.style.background = active ? '#DCFCE7' : '#FEE2E2';
+      statusEl.style.color = active ? '#047857' : '#B91C1C';
+    }
+
+    if (!detailsEl) return;
+
+    const deptDisplay = u.department_name
+      ? `${u.department_name}${u.department_code ? ` (${u.department_code})` : ''}`
+      : (u.role === 'admin' ? 'All Departments (KCAS Administration)' : 'Not Assigned');
+
+    const rows = [
+      { label: '🆔 Staff ID / Username', value: this.escapeHtml(u.username || 'N/A') },
+      { label: '🎓 Role', value: this.escapeHtml(roleText) },
+      { label: '💼 Designation', value: this.escapeHtml(u.designation || roleText) },
+      { label: '🏛️ Department', value: this.escapeHtml(deptDisplay) },
+      {
+        label: '📞 Mobile Number',
+        value: u.phone
+          ? `<a href="tel:${this.escapeHtml(u.phone)}" style="color:#0F172A; font-weight:600; text-decoration:none;">${this.escapeHtml(u.phone)}</a>`
+          : '<span style="color:#94A3B8;">Not Provided</span>'
+      },
+      {
+        label: '✉️ Email Address',
+        value: u.email
+          ? `<a href="mailto:${this.escapeHtml(u.email)}" style="color:#B91C1C; font-weight:600; word-break:break-all; text-decoration:none;">${this.escapeHtml(u.email)}</a>`
+          : '<span style="color:#94A3B8;">Not Provided</span>'
+      },
+      {
+        label: '📍 Address',
+        value: u.address
+          ? this.escapeHtml(u.address)
+          : '<span style="color:#94A3B8;">Not Provided</span>'
+      }
+    ];
+
+    if (u.created_at) {
+      rows.push({
+        label: '📅 Registered On',
+        value: this.escapeHtml(String(u.created_at).substring(0, 10))
+      });
+    }
+
+    detailsEl.innerHTML = rows.map((row, idx) => `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; ${idx < rows.length - 1 ? 'padding-bottom:8px; border-bottom:1px solid #E2E8F0;' : ''}">
+        <span style="color:#64748B; font-weight:600; flex-shrink:0;">${row.label}</span>
+        <span style="color:#0F172A; font-weight:600; text-align:right;">${row.value}</span>
+      </div>
+    `).join('');
+  },
+
+  async openProfileModal() {
+    const modal = document.getElementById('profileModal');
+    if (!modal) return;
+
+    this.renderProfileModalDetails(this.currentUser);
+    modal.style.display = 'flex';
+
+    try {
+      const res = await API.getMe();
+      if (res && res.user) {
+        this.currentUser = { ...this.currentUser, ...res.user };
+        localStorage.setItem(API.USER_KEY, JSON.stringify(this.currentUser));
+        this.renderProfileModalDetails(this.currentUser);
+        this.renderHeader();
+      }
+    } catch (e) {}
+  },
+
+  closeProfileModal() {
+    const modal = document.getElementById('profileModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  openChangePasswordModal() {
+    const form = document.getElementById('changePasswordForm');
+    if (form) form.reset();
     const modal = document.getElementById('changePasswordModal');
     if (modal) modal.style.display = 'flex';
   },
@@ -1916,6 +2017,8 @@ const App = {
   closeChangePasswordModal() {
     const modal = document.getElementById('changePasswordModal');
     if (modal) modal.style.display = 'none';
+    const form = document.getElementById('changePasswordForm');
+    if (form) form.reset();
   },
 
   async handleChangePasswordSubmit(e) {
@@ -1924,6 +2027,11 @@ const App = {
     const oldPass = document.getElementById('oldPasswordInput').value;
     const newPass = document.getElementById('newPasswordInput').value;
     const confirmPass = document.getElementById('confirmPasswordInput').value;
+
+    if (newPass.length < 6) {
+      this.showToast('New password must be at least 6 characters!', 'error');
+      return;
+    }
 
     if (newPass !== confirmPass) {
       this.showToast('New passwords do not match!', 'error');
@@ -1934,7 +2042,6 @@ const App = {
       const res = await API.changePassword(oldPass, newPass);
       this.showToast(res.message || 'Password updated successfully!', 'success');
       this.closeChangePasswordModal();
-      document.getElementById('changePasswordForm').reset();
     } catch (err) {
       this.showToast(err.message, 'error');
     }

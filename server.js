@@ -268,10 +268,10 @@ const server = http.createServer(async (req, res) => {
         }
 
         const user = db.prepare(`
-          SELECT u.id, u.username, u.password_hash, u.salt, u.role, u.full_name, u.email, u.phone, u.photo_url,
+          SELECT u.id, u.username, u.password_hash, u.salt, u.role, u.full_name, u.email, u.phone, u.address, u.photo_url,
                  u.photo_url as profile_photo,
-                 u.department_id, u.class_id, u.register_number, u.designation, u.is_active,
-                 d.name as department_name, c.name as class_name
+                 u.department_id, u.class_id, u.register_number, u.designation, u.is_active, u.created_at,
+                 d.name as department_name, d.code as department_code, c.name as class_name
           FROM users u
           LEFT JOIN departments d ON u.department_id = d.id
           LEFT JOIN classes c ON u.class_id = c.id
@@ -330,8 +330,9 @@ const server = http.createServer(async (req, res) => {
         if (!auth) return sendError(res, 401, 'Unauthorized');
 
         const user = db.prepare(`
-          SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.photo_url,
-                 u.department_id, u.class_id, u.register_number, u.designation, u.is_active,
+          SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.address, u.photo_url,
+                 u.photo_url as profile_photo,
+                 u.department_id, u.class_id, u.register_number, u.designation, u.is_active, u.created_at,
                  d.name as department_name, d.code as department_code,
                  c.name as class_name, c.semester, c.academic_year
           FROM users u
@@ -383,8 +384,8 @@ const server = http.createServer(async (req, res) => {
           const today = new Date().toISOString().split('T')[0];
 
           const staffUserRow = db.prepare(`
-            SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.photo_url,
-                   u.photo_url as profile_photo, u.designation, u.department_id,
+            SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.address, u.photo_url,
+                   u.photo_url as profile_photo, u.designation, u.department_id, u.is_active, u.created_at,
                    d.name as department_name, d.code as department_code
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
@@ -1112,9 +1113,9 @@ const server = http.createServer(async (req, res) => {
           }
 
           const hodUserRow = db.prepare(`
-            SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone,
-                   u.photo_url, u.photo_url as profile_photo, u.designation, u.department_id,
-                   d.name as department_name
+            SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.address,
+                   u.photo_url, u.photo_url as profile_photo, u.designation, u.department_id, u.is_active, u.created_at,
+                   d.name as department_name, d.code as department_code
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             WHERE u.id = ?
