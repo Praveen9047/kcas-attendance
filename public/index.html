@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.1.5">
+  <link rel="stylesheet" href="css/style.css?v=1.2.0">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -72,7 +72,7 @@
             <span style="font-size:20px;">🏛️</span>
             <div>
               <strong style="font-size:12px; color:#B91C1C; display:block;">College Staff Attendance & Management System</strong>
-              <span style="font-size:11px; color:#64748B;">Sign in with Master Admin, HOD, or Faculty Staff credentials.</span>
+              <span style="font-size:11px; color:#64748B;">Sign in with Admin, Principal, Vice Principal, HOD, or Assistant Professor credentials.</span>
             </div>
           </div>
         </div>
@@ -822,6 +822,20 @@
         
         <!-- ADMIN SUB-TAB 1: OVERVIEW (All Metrics, Quick Actions, Daily Logs & Timeline) -->
         <div id="adminTabOverview">
+          <!-- Oversight Header Banner (Shown for Principal / Vice Principal) -->
+          <div id="oversightHeaderBanner" class="card" style="display:none; background:linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%); margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <h2 id="oversightUserName" style="font-size:17px; color:#B91C1C;">College Oversight</h2>
+                  <span id="oversightRoleTag" class="role-tag" style="background:#B91C1C;">PRINCIPAL</span>
+                </div>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">View-Only College Oversight • Daily Attendance, Late Timing, Class Duties & Leave Status</p>
+              </div>
+              <span class="status-badge status-present">VIEW-ONLY OVERSIGHT</span>
+            </div>
+          </div>
+
           <!-- Master Admin Exact 8 Statistics Cards -->
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-bottom:16px;">
             <div class="metric-card">
@@ -858,19 +872,19 @@
             </div>
           </div>
 
-          <!-- 10 Quick Actions Grid -->
-          <div class="card" style="padding:14px 18px; margin-bottom:16px; border:1.5px solid #FECDD3;">
-            <h4 style="font-size:12px; font-weight:800; color:#B91C1C; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">
+          <!-- Quick Actions Grid -->
+          <div id="adminQuickActionsCard" class="card" style="padding:14px 18px; margin-bottom:16px; border:1.5px solid #FECDD3;">
+            <h4 id="adminQuickActionsTitle" style="font-size:12px; font-weight:800; color:#B91C1C; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">
               ⚡ Master Admin Quick Actions
             </h4>
             <div class="quick-actions-grid">
-              <div class="quick-action-btn" onclick="App.adminQuickAction('users_staff')">
+              <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('users_staff')">
                 <span class="quick-action-icon">👨‍🏫</span>
-                <span class="quick-action-label">Manage Staff</span>
+                <span class="quick-action-label">Manage Faculty</span>
               </div>
-              <div class="quick-action-btn" onclick="App.adminQuickAction('users_hod')">
+              <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('users_hod')">
                 <span class="quick-action-icon">🎓</span>
-                <span class="quick-action-label">Manage HODs</span>
+                <span class="quick-action-label">Manage HODs & Roles</span>
               </div>
               <div class="quick-action-btn" onclick="App.adminQuickAction('attendance')">
                 <span class="quick-action-icon">🛡️</span>
@@ -886,7 +900,7 @@
               </div>
               <div class="quick-action-btn" onclick="App.adminQuickAction('leaves')">
                 <span class="quick-action-icon">🏖️</span>
-                <span class="quick-action-label">Leave Mgmt</span>
+                <span class="quick-action-label">Leave Status</span>
               </div>
               <div class="quick-action-btn" onclick="App.adminQuickAction('reports')">
                 <span class="quick-action-icon">📊</span>
@@ -896,11 +910,11 @@
                 <span class="quick-action-icon">📈</span>
                 <span class="quick-action-label">Analytics</span>
               </div>
-              <div class="quick-action-btn" onclick="App.adminQuickAction('notifications')">
+              <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('notifications')">
                 <span class="quick-action-icon">📢</span>
                 <span class="quick-action-label">Notifications</span>
               </div>
-              <div class="quick-action-btn" onclick="App.adminQuickAction('settings')">
+              <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('settings')">
                 <span class="quick-action-icon">⚙️</span>
                 <span class="quick-action-label">App Settings</span>
               </div>
@@ -958,17 +972,17 @@
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 Faculty Staff & HOD Management</h3>
-                <p style="font-size:12px; color:#64748B; margin-top:2px;">Register faculty or HOD accounts, reset passwords, or remove profiles.</p>
+                <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 College Accounts (Principal, VP, HOD & Assistant Professor)</h3>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, Vice Principal, HOD, or Assistant Professor accounts, reset passwords, or remove profiles.</p>
               </div>
               <div style="display:flex; gap:8px;">
-                <button class="btn btn-primary btn-sm" onclick="App.openCreateUserModal()">➕ Add Staff / HOD</button>
+                <button class="btn btn-primary btn-sm" onclick="App.openCreateUserModal()">➕ Add Account</button>
                 <button class="btn btn-outline btn-sm" onclick="App.openCsvImportModal()">📥 Bulk CSV</button>
               </div>
             </div>
 
             <div style="display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap;">
-              <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search faculty by name, staff ID, department..." oninput="App.filterAdminUsers()">
+              <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search by name, ID, role (principal, vice principal, hod, assistant professor), department..." oninput="App.filterAdminUsers()">
             </div>
 
             <div class="table-container">
@@ -1058,7 +1072,7 @@
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
                 <h3 class="card-title">🏖️ College Leave Management & Status Overview</h3>
-                <p style="font-size:12px; color:#64748B;">Only Master Administrator approves or rejects leave requests from faculty staff & HODs.</p>
+                <p id="adminLeavesSubtitle" style="font-size:12px; color:#64748B;">Only Master Administrator approves or rejects leave requests from faculty staff & HODs.</p>
               </div>
               <div style="min-width:170px;">
                 <select id="adminFilterLeaveStatus" class="form-select" onchange="App.renderAdminLeaves()">
@@ -1335,7 +1349,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">6. App Information</span>
-              <span class="settings-desc">Version 1.1.5 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.2.0 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -1587,19 +1601,21 @@
     </div>
   </div>
 
-  <!-- Modal: Create Faculty Staff (Admin) -->
+  <!-- Modal: Create User Account (Admin) -->
   <div id="createUserModal" class="modal-overlay" style="display:none;">
     <div class="modal-content" style="max-width:540px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">➕ Register Faculty Staff / HOD</h3>
+        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">➕ Register College Account</h3>
         <button class="btn btn-light btn-sm" onclick="App.closeCreateUserModal()">✕</button>
       </div>
       <form id="createUserForm" onsubmit="App.handleCreateUser(event)">
         <div class="form-group">
           <label class="form-label" for="newUserRole">Account Role</label>
           <select id="newUserRole" class="form-select" onchange="App.handleNewUserRoleChange()">
-            <option value="staff" selected>Faculty Staff</option>
+            <option value="assistant_professor" selected>Assistant Professor</option>
             <option value="hod">Head of Department (HOD)</option>
+            <option value="principal">Principal</option>
+            <option value="vice_principal">Vice Principal</option>
           </select>
         </div>
 
@@ -1610,7 +1626,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="newUsername">Staff ID / Username</label>
+            <label class="form-label" for="newUsername">Login ID / Username</label>
             <input type="text" id="newUsername" class="form-input" placeholder="e.g. KCAS_CS_01" required>
           </div>
         </div>
@@ -1635,6 +1651,8 @@
               <option value="Associate Professor">Associate Professor</option>
               <option value="Head of Department (HOD)">Head of Department (HOD)</option>
               <option value="Professor">Professor</option>
+              <option value="Principal">Principal</option>
+              <option value="Vice Principal">Vice Principal</option>
             </select>
           </div>
 
@@ -1665,7 +1683,7 @@
         </div>
 
         <button type="submit" class="btn btn-primary btn-lg" style="margin-top:8px; width:100%;">
-          <span>Register Faculty Account</span>
+          <span>Register Account</span>
         </button>
       </form>
     </div>
@@ -1777,16 +1795,16 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.1.5 (College Timing & Role Update)</div>
+        <div><strong>Current Version:</strong> 1.2.0 (Release Build 6)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
         <div><strong>Last Updated:</strong> December 1, 2026</div>
-        <div><strong>Release Notes (v1.1.5):</strong>
+        <div><strong>Release Notes (v1.2.0):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
-            <li>Updated college schedule: 10:00 AM – 03:00 PM (Periods 1 to 5).</li>
-            <li>Morning Check-In window 09:50 AM – 10:10 AM; late arrivals shown with exact timing.</li>
-            <li>HOD Biometric Attendance, Personal Class Duty Submission & Leave Application support.</li>
-            <li>Master Administrator-only Leave Approvals with full leave status tracking.</li>
-            <li>Dedicated My Profile Details view for Staff & HODs.</li>
+            <li>5 Official Roles: Admin, Principal, Vice Principal, HOD, and Assistant Professor.</li>
+            <li>Daily Biometric Attendance (Face + 100m GPS) & Periods 1–5 Class Duty Submission for HOD & Assistant Professor.</li>
+            <li>Principal & Vice Principal View-Only College Oversight Dashboard.</li>
+            <li>College Schedule: 10:00 AM – 03:00 PM (Periods 1–5) & 09:50–10:10 AM Check-In Window with Late Timing.</li>
+            <li>Master Administrator-only Leave Approvals & dedicated Profile Details view.</li>
           </ul>
         </div>
       </div>
@@ -1908,8 +1926,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.1.5" defer></script>
-  <script src="js/api.js?v=1.1.5" defer></script>
-  <script src="js/app.js?v=1.1.5" defer></script>
+  <script src="js/charts.js?v=1.2.0" defer></script>
+  <script src="js/api.js?v=1.2.0" defer></script>
+  <script src="js/app.js?v=1.2.0" defer></script>
 </body>
 </html>

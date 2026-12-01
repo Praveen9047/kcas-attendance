@@ -101,6 +101,32 @@ const App = {
     return `+${mins}m late`;
   },
 
+  formatRoleLabel(role) {
+    const map = {
+      admin: 'ADMIN',
+      principal: 'PRINCIPAL',
+      vice_principal: 'VICE PRINCIPAL',
+      hod: 'HOD',
+      assistant_professor: 'ASSISTANT PROFESSOR',
+      staff: 'ASSISTANT PROFESSOR'
+    };
+    return map[role] || (role || 'FACULTY').replace(/_/g, ' ').toUpperCase();
+  },
+
+  getRoleTagColor(role) {
+    if (role === 'hod' || role === 'principal') return '#B91C1C';
+    if (role === 'vice_principal') return '#991B1B';
+    return '#475569';
+  },
+
+  isOversightRole(role = this.currentUser?.role) {
+    return role === 'admin' || role === 'principal' || role === 'vice_principal';
+  },
+
+  isFacultyRole(role = this.currentUser?.role) {
+    return role === 'staff' || role === 'assistant_professor';
+  },
+
   compressImage(file, maxWidth = 800, quality = 0.72) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -316,7 +342,7 @@ const App = {
     const nav = document.getElementById('headerUserNav');
     if (nav) nav.style.display = 'flex';
     const tag = document.getElementById('headerRoleTag');
-    if (tag) tag.textContent = (this.currentUser.role || 'staff').toUpperCase();
+    if (tag) tag.textContent = this.formatRoleLabel(this.currentUser.role);
     const name = document.getElementById('headerUserName');
     if (name) name.textContent = this.currentUser.full_name || this.currentUser.username;
 
@@ -364,7 +390,7 @@ const App = {
     this.hideAllViews();
     this.renderNavigation(role);
 
-    if (role === 'staff') {
+    if (this.isFacultyRole(role)) {
       const staffView = document.getElementById('staffDashboardView');
       if (staffView) staffView.style.display = 'block';
       this.loadStaffDashboard();
@@ -372,9 +398,10 @@ const App = {
       const hodView = document.getElementById('hodDashboardView');
       if (hodView) hodView.style.display = 'block';
       this.loadHodDashboard();
-    } else if (role === 'admin') {
+    } else if (this.isOversightRole(role)) {
       const adminView = document.getElementById('adminDashboardView');
       if (adminView) adminView.style.display = 'block';
+      this.switchAdminTab('overview');
       this.loadAdminDashboard();
     } else {
       this.showLogin();
@@ -398,7 +425,7 @@ const App = {
     if (desktopWrapper) desktopWrapper.style.display = 'block';
     if (mobileNav) mobileNav.style.display = 'flex';
 
-    if (role === 'staff') {
+    if (this.isFacultyRole(role)) {
       if (desktopTabs) {
         desktopTabs.innerHTML = `
           <button class="tab-btn active" data-nav="duty" onclick="App.switchStaffTab('duty')">📋 Class Period Duty</button>
@@ -451,6 +478,36 @@ const App = {
           </button>
           <button class="mobile-nav-item" data-nav="myattendance" onclick="App.switchHodSubTab('myattendance')">
             <span class="icon">📸</span><span>My CheckIn</span>
+          </button>
+          <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
+            <span class="icon">⚙️</span><span>More</span>
+          </button>
+        `;
+      }
+    } else if (role === 'principal' || role === 'vice_principal') {
+      if (desktopTabs) {
+        desktopTabs.innerHTML = `
+          <button class="tab-btn active" data-nav="overview" onclick="App.switchAdminTab('overview')">📊 Overview</button>
+          <button class="tab-btn" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">🏫 Class Duties</button>
+          <button class="tab-btn" data-nav="leaves" onclick="App.switchAdminTab('leaves')">🏖️ Leave Status</button>
+          <button class="tab-btn" data-nav="reports" onclick="App.switchAdminTab('reports')">📈 Reports</button>
+          <button class="tab-btn" data-nav="academics" onclick="App.switchAdminTab('academics')">🏛️ Departments</button>
+          <button class="tab-btn" data-nav="more" onclick="App.openMoreSettings()">⚙️ More & Settings</button>
+        `;
+      }
+      if (mobileNav) {
+        mobileNav.innerHTML = `
+          <button class="mobile-nav-item active" data-nav="overview" onclick="App.switchAdminTab('overview')">
+            <span class="icon">📊</span><span>Overview</span>
+          </button>
+          <button class="mobile-nav-item" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">
+            <span class="icon">🏫</span><span>Duties</span>
+          </button>
+          <button class="mobile-nav-item" data-nav="leaves" onclick="App.switchAdminTab('leaves')">
+            <span class="icon">🏖️</span><span>Leaves</span>
+          </button>
+          <button class="mobile-nav-item" data-nav="reports" onclick="App.switchAdminTab('reports')">
+            <span class="icon">📈</span><span>Reports</span>
           </button>
           <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
             <span class="icon">⚙️</span><span>More</span>
@@ -516,7 +573,7 @@ const App = {
       if (photoEl && (user.profile_photo || user.photo_url)) {
         photoEl.src = user.profile_photo || user.photo_url;
       }
-      if (roleTag) roleTag.textContent = (user.role || 'staff').toUpperCase();
+      if (roleTag) roleTag.textContent = this.formatRoleLabel(user.role);
 
       // Today's Check-In / Check-Out Status
       const checkIn = data.today_check_in || data.todayAttendance;
@@ -1267,11 +1324,11 @@ const App = {
 
       this.closeFaceAuthModal();
 
-      if (this.currentUser.role === 'staff') {
+      if (this.isFacultyRole(this.currentUser.role)) {
         await this.loadStaffDashboard();
       } else if (this.currentUser.role === 'hod') {
         await this.loadHodDashboard();
-      } else if (this.currentUser.role === 'admin') {
+      } else if (this.isOversightRole(this.currentUser.role)) {
         await this.loadAdminDashboard();
       }
     } catch (err) {
@@ -1557,15 +1614,43 @@ const App = {
   },
 
   // -------------------------------------------------------------
-  // Master Admin Dashboard (Parallel Load + 8 Exact Metrics)
+  // Master Admin & Principal / Vice Principal Oversight Dashboard
   // -------------------------------------------------------------
   async loadAdminDashboard() {
     try {
+      const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
       const [data, usersRes, acadRes] = await Promise.all([
         API.getAdminDashboard(),
-        API.getAdminUsers().catch(() => ({ users: [] })),
+        isAdminOnly ? API.getAdminUsers().catch(() => ({ users: [] })) : Promise.resolve({ users: [] }),
         API.getAcademicStructure().catch(() => ({ departments: [], classes: [] }))
       ]);
+
+      // Configure Oversight Banner & Quick Actions visibility for Principal / Vice Principal
+      const oversightBanner = document.getElementById('oversightHeaderBanner');
+      if (oversightBanner) {
+        oversightBanner.style.display = isAdminOnly ? 'none' : 'block';
+        if (!isAdminOnly && this.currentUser) {
+          const ovName = document.getElementById('oversightUserName');
+          const ovRole = document.getElementById('oversightRoleTag');
+          if (ovName) ovName.textContent = this.currentUser.full_name || this.currentUser.username;
+          if (ovRole) ovRole.textContent = this.formatRoleLabel(this.currentUser.role);
+        }
+      }
+
+      const qaTitle = document.getElementById('adminQuickActionsTitle');
+      if (qaTitle) {
+        qaTitle.textContent = isAdminOnly ? '⚡ Master Admin Quick Actions' : '⚡ College Oversight Quick Actions';
+      }
+      document.querySelectorAll('#adminQuickActionsCard [data-admin-only="true"]').forEach(btn => {
+        btn.style.display = isAdminOnly ? '' : 'none';
+      });
+
+      const leavesSubtitle = document.getElementById('adminLeavesSubtitle');
+      if (leavesSubtitle) {
+        leavesSubtitle.textContent = isAdminOnly
+          ? 'Only Master Administrator approves or rejects leave requests from faculty staff & HODs.'
+          : 'View-Only College Leave Status Overview (Only Master Administrator approves/rejects leaves).';
+      }
 
       const st = data.stats || {};
       const setMetric = (id, val) => {
@@ -1588,14 +1673,17 @@ const App = {
       this.renderAdminRecentActivities(data.recentActivities || data.recent_activities || []);
 
       // Users & Academic Caches populated cleanly in 1 roundtrip
-      this.adminUsersCache = usersRes.users || [];
-      this.filterAdminUsers();
+      if (isAdminOnly) {
+        this.adminUsersCache = usersRes.users || [];
+        this.filterAdminUsers();
+      }
 
       this.departmentsCache = acadRes.departments || [];
       this.classesCache = acadRes.classes || [];
       const newUserDept = document.getElementById('newUserDept');
       if (newUserDept && this.departmentsCache.length > 0) {
-        newUserDept.innerHTML = this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
+        newUserDept.innerHTML = '<option value="">All Departments / Administration (Optional)</option>' +
+          this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
       }
       const adminFilterDept = document.getElementById('adminFilterDutyDept');
       if (adminFilterDept && this.departmentsCache.length > 0) {
@@ -1603,11 +1691,16 @@ const App = {
           this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
       }
     } catch (err) {
-      this.showToast('Failed to load admin dashboard: ' + err.message, 'error');
+      this.showToast('Failed to load dashboard: ' + err.message, 'error');
     }
   },
 
   adminQuickAction(key) {
+    const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
+    if (!isAdminOnly && ['users_staff', 'users_hod', 'notifications', 'settings'].includes(key)) {
+      this.showToast('Only Master Administrator can manage users or settings.', 'warning');
+      return;
+    }
     if (key === 'users_staff') {
       this.switchAdminTab('users');
       const search = document.getElementById('adminUserSearchInput');
@@ -1634,6 +1727,10 @@ const App = {
   },
 
   switchAdminTab(tab) {
+    const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
+    if (!isAdminOnly && ['users', 'settings', 'broadcast', 'audit'].includes(tab)) {
+      tab = 'overview';
+    }
     this.adminCurrentTab = tab;
     this.hideAllViews();
     const adminView = document.getElementById('adminDashboardView');
@@ -1677,7 +1774,7 @@ const App = {
             <strong>${this.escapeHtml(l.full_name)}</strong><br>
             <span style="font-size:11px; color:#64748B;">Staff ID: ${this.escapeHtml(l.username || '-')}</span>
           </td>
-          <td><span class="role-tag" style="background:${l.role === 'hod' ? '#B91C1C' : '#475569'};">${this.escapeHtml((l.role || 'staff').toUpperCase())}</span></td>
+          <td><span class="role-tag" style="background:${this.getRoleTagColor(l.role)};">${this.escapeHtml(this.formatRoleLabel(l.role))}</span></td>
           <td>${this.escapeHtml(l.department_name || '-')}</td>
           <td style="font-weight:700; color:${isLate ? '#D97706' : '#0F172A'};">
             ${checkInDisp}
@@ -1732,14 +1829,16 @@ const App = {
 
     const filtered = (this.adminUsersCache || []).filter(u => {
       if (u.role === 'admin' || u.role === 'student') return false;
+      const roleReadable = this.formatRoleLabel(u.role).toLowerCase();
       return (u.full_name || '').toLowerCase().includes(q) ||
              (u.username || '').toLowerCase().includes(q) ||
              (u.department_name || '').toLowerCase().includes(q) ||
-             (u.role || '').toLowerCase().includes(q);
+             (u.role || '').toLowerCase().includes(q) ||
+             roleReadable.includes(q);
     });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;">No matching faculty found.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;">No matching accounts found.</td></tr>`;
       return;
     }
 
@@ -1749,9 +1848,9 @@ const App = {
           <img src="${u.profile_photo || u.photo_url || '/icons/college-logo.png'}" style="width:36px; height:36px; border-radius:50%; object-fit:cover; border:1.5px solid #B91C1C;">
         </td>
         <td><strong>${this.escapeHtml(u.username)}</strong></td>
-        <td><strong>${this.escapeHtml(u.full_name)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(u.designation || 'Faculty')}</span></td>
-        <td><span class="role-tag" style="background:${u.role === 'hod' ? '#B91C1C' : '#475569'};">${this.escapeHtml(u.role.toUpperCase())}</span></td>
-        <td>${this.escapeHtml(u.department_name || '-')}</td>
+        <td><strong>${this.escapeHtml(u.full_name)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(u.designation || this.formatRoleLabel(u.role))}</span></td>
+        <td><span class="role-tag" style="background:${this.getRoleTagColor(u.role)};">${this.escapeHtml(this.formatRoleLabel(u.role))}</span></td>
+        <td>${this.escapeHtml(u.department_name || ((u.role === 'principal' || u.role === 'vice_principal') ? 'Administration' : '-'))}</td>
         <td style="font-size:12px;">${this.escapeHtml(u.phone || '-')}</td>
         <td><span class="status-badge status-present">ACTIVE</span></td>
         <td>
@@ -1793,9 +1892,11 @@ const App = {
     if (this.departmentsCache.length > 0) {
       const newUserDept = document.getElementById('newUserDept');
       if (newUserDept) {
-        newUserDept.innerHTML = this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
+        newUserDept.innerHTML = '<option value="">All Departments / Administration (Optional)</option>' +
+          this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
       }
     }
+    this.handleNewUserRoleChange();
     const modal = document.getElementById('createUserModal');
     if (modal) modal.style.display = 'flex';
   },
@@ -1806,10 +1907,21 @@ const App = {
   },
 
   handleNewUserRoleChange() {
-    const role = document.getElementById('newUserRole').value;
+    const role = (document.getElementById('newUserRole') || {}).value;
     const desigSelect = document.getElementById('newDesignation');
+    const deptSelect = document.getElementById('newUserDept');
     if (desigSelect) {
-      desigSelect.value = role === 'hod' ? 'Head of Department (HOD)' : 'Assistant Professor';
+      if (role === 'principal') desigSelect.value = 'Principal';
+      else if (role === 'vice_principal') desigSelect.value = 'Vice Principal';
+      else if (role === 'hod') desigSelect.value = 'Head of Department (HOD)';
+      else desigSelect.value = 'Assistant Professor';
+    }
+    if (deptSelect) {
+      if (role === 'principal' || role === 'vice_principal') {
+        deptSelect.value = '';
+      } else if (!deptSelect.value && deptSelect.options.length > 1) {
+        deptSelect.selectedIndex = 1;
+      }
     }
   },
 
@@ -1856,7 +1968,7 @@ const App = {
         photoUrl: this.newUserPhotoBase64 || null
       });
 
-      this.showToast(`Faculty profile for ${fullName} registered successfully!`, 'success');
+      this.showToast(`Account for ${fullName} (${this.formatRoleLabel(role)}) registered successfully!`, 'success');
       this.closeCreateUserModal();
       document.getElementById('createUserForm').reset();
       const preview = document.getElementById('newUserPhotoPreview');
@@ -1942,6 +2054,7 @@ const App = {
       return;
     }
 
+    const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
     tbody.innerHTML = leaves.map(l => {
       this._leaveCache[l.id] = l;
       const st = (l.status || 'pending').toLowerCase();
@@ -1949,7 +2062,7 @@ const App = {
       return `
         <tr>
           <td><strong>${this.escapeHtml(l.staff_name)}</strong></td>
-          <td><span class="role-tag" style="background:${l.role === 'hod' ? '#B91C1C' : '#475569'};">${this.escapeHtml((l.role || 'staff').toUpperCase())}</span> ${this.escapeHtml(l.department_name || '')}</td>
+          <td><span class="role-tag" style="background:${this.getRoleTagColor(l.role)};">${this.escapeHtml(this.formatRoleLabel(l.role))}</span> ${this.escapeHtml(l.department_name || '')}</td>
           <td><span class="role-tag" style="background:#2563EB; color:#fff;">${this.escapeHtml(l.leave_type.toUpperCase())}</span></td>
           <td>${l.from_date}</td>
           <td>${l.to_date}</td>
@@ -1959,13 +2072,13 @@ const App = {
           </td>
           <td><span class="status-badge ${badgeCls}">${this.escapeHtml(st.toUpperCase())}</span></td>
           <td>
-            ${st === 'pending' ? `
+            ${st === 'pending' && isAdminOnly ? `
               <button class="btn btn-primary btn-sm" onclick="App.openReviewLeaveById(${l.id})">
                 <span>⚖️ Approve / Reject</span>
               </button>
             ` : `
               <span style="font-size:11px; color:#64748B;">
-                ${l.reviewed_by_name ? 'By ' + this.escapeHtml(l.reviewed_by_name) : 'Reviewed'}
+                ${st === 'pending' ? 'Pending Admin Approval' : (l.reviewed_by_name ? 'By ' + this.escapeHtml(l.reviewed_by_name) : 'Reviewed')}
               </span>
             `}
           </td>
@@ -2192,10 +2305,13 @@ const App = {
 
     const roleLabels = {
       admin: 'Master Administrator',
+      principal: 'Principal',
+      vice_principal: 'Vice Principal',
       hod: 'Head of Department (HOD)',
-      staff: 'Faculty Staff'
+      assistant_professor: 'Assistant Professor',
+      staff: 'Assistant Professor'
     };
-    const roleText = roleLabels[u.role] || (u.role || 'Faculty').toUpperCase();
+    const roleText = roleLabels[u.role] || this.formatRoleLabel(u.role);
 
     const photoEl = document.getElementById('profileModalPhoto');
     const nameEl = document.getElementById('profileModalName');
@@ -2206,7 +2322,7 @@ const App = {
 
     if (photoEl) photoEl.src = u.profile_photo || u.photo_url || '/icons/college-logo.png';
     if (nameEl) nameEl.textContent = u.full_name || u.username || 'User';
-    if (roleTagEl) roleTagEl.textContent = (u.role || 'staff').toUpperCase();
+    if (roleTagEl) roleTagEl.textContent = this.formatRoleLabel(u.role);
     if (desigEl) desigEl.textContent = u.designation || roleText;
 
     if (statusEl) {
@@ -2220,7 +2336,7 @@ const App = {
 
     const deptDisplay = u.department_name
       ? `${u.department_name}${u.department_code ? ` (${u.department_code})` : ''}`
-      : (u.role === 'admin' ? 'All Departments (KCAS Administration)' : 'Not Assigned');
+      : (this.isOversightRole(u.role) ? 'College Administration (All Departments)' : 'Not Assigned');
 
     const rows = [
       { label: '🆔 Staff ID / Username', value: this.escapeHtml(u.username || 'N/A') },
@@ -2594,7 +2710,7 @@ const App = {
     }
 
     try {
-      const res = await API.importUsersCsv(csvData, 'staff');
+      const res = await API.importUsersCsv(csvData, 'assistant_professor');
       this.showToast(res.message || 'CSV import processed!', 'success');
       this.closeCsvImportModal();
       await this.loadAdminDashboard();

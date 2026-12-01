@@ -62,6 +62,17 @@ const PERIOD_SLOTS = {
   5: '02:15 PM - 03:00 PM'
 };
 
+const FACULTY_ROLES = ['staff', 'assistant_professor'];
+const TEACHING_ROLES = ['staff', 'assistant_professor', 'hod'];
+const OVERSIGHT_ROLES = ['admin', 'principal', 'vice_principal'];
+const OVERSIGHT_ALLOWED_ADMIN_ROUTES = new Set([
+  '/api/admin/dashboard',
+  '/api/admin/period-logs',
+  '/api/admin/academic',
+  '/api/admin/attendance-records',
+  '/api/admin/reports/export'
+]);
+
 function getIstDate(dateObj = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -425,8 +436,8 @@ const server = http.createServer(async (req, res) => {
       // -----------------------------------------------------------
       if (pathname.startsWith('/api/staff/')) {
         const auth = getAuthUser(req);
-        if (!auth || (auth.role !== 'staff' && auth.role !== 'hod' && auth.role !== 'admin')) {
-          return sendError(res, 403, 'Forbidden: Staff or HOD role required');
+        if (!auth || (!TEACHING_ROLES.includes(auth.role) && auth.role !== 'admin')) {
+          return sendError(res, 403, 'Forbidden: Assistant Professor, Staff, or HOD role required');
         }
 
         // Staff Dashboard Overview
@@ -826,15 +837,15 @@ const server = http.createServer(async (req, res) => {
           try {
             db.prepare(`
               INSERT INTO notifications (user_id, target_role, title, message, type)
-              VALUES (?, 'staff', 'Attendance Check-Out Successful', ?, 'attendance')
-            `).run(auth.id, `Check-out recorded at ${time}. Total hours logged: ${workingHours} hrs. GPS & Face verified.`);
+              VALUES (?, ?, 'Attendance Check-Out Successful', ?, 'attendance')
+            `).run(auth.id, auth.role || 'staff', `Check-out recorded at ${formatTime12Hr(time)}. Total hours logged: ${workingHours} hrs. GPS & Face verified.`);
           } catch (e) {}
 
-          logAudit(auth.id, auth.username, 'STAFF_CHECK_OUT', 'staff_attendance', auth.id, `Staff checked out at ${time} (${workingHours} hrs) from ${dist}m with Face Biometric Verification`, clientIp);
+          logAudit(auth.id, auth.username, 'STAFF_CHECK_OUT', 'staff_attendance', auth.id, `${(auth.role || 'staff').toUpperCase()} checked out at ${formatTime12Hr(time)} (${workingHours} hrs) from ${dist}m with Face Biometric Verification`, clientIp);
 
           return sendJson(res, 200, {
             success: true,
-            message: `Biometric Face Verified! Check-out recorded at ${time}. Total hours logged: ${workingHours} hrs.`,
+            message: `Biometric Face Verified! Check-out recorded at ${formatTime12Hr(time)}. Total hours logged: ${workingHours} hrs.`,
             checkOutTime: time,
             workingHours,
             distanceMeters: dist
@@ -1208,7 +1219,7 @@ const server = http.createServer(async (req, res) => {
                    sa.check_in_gps_verified, sa.check_in_face_verified
             FROM users u
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
-            WHERE u.department_id = ? AND u.role = 'staff' AND u.is_active = 1
+            WHERE u.department_id = ? AND u.role IN ('staff', 'assistant_professor') AND u.is_active = 1
             ORDER BY u.full_name ASC
           `).all(today, dept.id);
 
@@ -1391,10 +1402,10 @@ const server = http.createServer(async (req, res) => {
         const auth = getAuthUser(req);
         if (!auth) return sendError(res, 401, 'Unauthorized');
 
-        // Apply for Leave (Staff or HOD)
+        // Apply for Leave (Assistant Professor / Staff or HOD)
         if (pathname === '/api/leaves/apply' && req.method === 'POST') {
-          if (auth.role === 'admin') {
-            return sendError(res, 403, 'Administrators oversee and approve leave requests rather than applying for leave.');
+          if (!TEACHING_ROLES.includes(auth.role)) {
+            return sendError(res, 403, 'Administrators, Principal, and Vice Principal oversee leave requests rather than applying here.');
           }
           const body = await parseJsonBody(req);
           const rawType = body.leaveType || body.leave_type;
@@ -1481,9 +1492,9 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { success: true, leaves, balance });
         }
 
-        // View Leave Requests & Status (Admin sees all for review/status; HOD sees dept leaves read-only)
+        // View Leave Requests & Status (Admin approves; Principal/VP view all read-only; HOD views dept read-only)
         if (pathname === '/api/leaves/pending' && req.method === 'GET') {
-          if (auth.role !== 'hod' && auth.role !== 'admin') {
+          if (auth.role !== 'hod' && !OVERSIGHT_ROLES.includes(auth.role)) {
             return sendError(res, 403, 'Forbidden');
           }
 
@@ -1811,12 +1822,15 @@ const server = http.createServer(async (req, res) => {
       }
 
       // -----------------------------------------------------------
-      // ADMIN ROUTES
+      // ADMIN & PRINCIPAL / VICE PRINCIPAL OVERSIGHT ROUTES
       // -----------------------------------------------------------
       if (pathname.startsWith('/api/admin/')) {
         const auth = getAuthUser(req);
-        if (!auth || auth.role !== 'admin') {
-          return sendError(res, 403, 'Forbidden: Administrator privileges required');
+        if (!auth || !OVERSIGHT_ROLES.includes(auth.role)) {
+          return sendError(res, 403, 'Forbidden: Administrator, Principal, or Vice Principal privileges required');
+        }
+        if (auth.role !== 'admin' && (req.method !== 'GET' || !OVERSIGHT_ALLOWED_ADMIN_ROUTES.has(pathname))) {
+          return sendError(res, 403, 'Forbidden: Master Administrator privileges required (View-only oversight access)');
         }
 
         // Admin Dashboard Metrics & Summaries
@@ -1825,7 +1839,7 @@ const server = http.createServer(async (req, res) => {
           const settings = getSettings();
 
           // Total faculty counts
-          const staffCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'staff' AND is_active = 1").get().count;
+          const staffCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role IN ('staff', 'assistant_professor') AND is_active = 1").get().count;
           const hodCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'hod' AND is_active = 1").get().count;
           const deptCount = db.prepare("SELECT COUNT(*) as count FROM departments").get().count;
           const classCount = db.prepare("SELECT COUNT(*) as count FROM classes").get().count;
@@ -1881,7 +1895,7 @@ const server = http.createServer(async (req, res) => {
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
-            WHERE u.role IN ('staff', 'hod') AND u.is_active = 1
+            WHERE u.role IN ('staff', 'assistant_professor', 'hod') AND u.is_active = 1
             ORDER BY sa.check_in_time DESC NULLS LAST
           `).all(today);
 
@@ -2067,14 +2081,24 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 400, 'Username, password, role, and full name are required');
           }
 
-          if (role === 'admin') {
-            return sendError(res, 400, 'Extra admin creation is disabled. Only one official administrator account is allowed.');
+          if (!['assistant_professor', 'staff', 'hod', 'principal', 'vice_principal'].includes(role)) {
+            return sendError(res, 400, role === 'admin'
+              ? 'Extra admin creation is disabled. Only one official administrator account is allowed.'
+              : 'Invalid role selected.');
           }
 
           const existing = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username.trim());
           if (existing) {
             return sendError(res, 409, `Username '${username}' is already taken`);
           }
+
+          const defaultDesigMap = {
+            principal: 'Principal',
+            vice_principal: 'Vice Principal',
+            hod: 'Head of Department (HOD)',
+            assistant_professor: 'Assistant Professor',
+            staff: 'Assistant Professor'
+          };
 
           const pwdData = hashPassword(password);
           const stmt = db.prepare(`
@@ -2095,11 +2119,11 @@ const server = http.createServer(async (req, res) => {
             departmentId || null,
             classId || null,
             registerNumber ? registerNumber.trim().toUpperCase() : null,
-            designation || (role === 'hod' ? 'Head of Department (HOD)' : 'Staff')
+            designation || defaultDesigMap[role] || 'Staff'
           );
 
           const newUserId = Number(resInsert.lastInsertRowid);
-          if (role === 'staff' || role === 'hod') {
+          if (TEACHING_ROLES.includes(role)) {
             db.prepare(`
               INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
               VALUES (?, '2026-2027', 12, 10, 15, 6)
@@ -2190,7 +2214,7 @@ const server = http.createServer(async (req, res) => {
 
           return sendJson(res, 200, {
             success: true,
-            message: `${targetUser.role === 'staff' ? 'Faculty Staff' : 'Student'} member '${targetUser.full_name}' deleted successfully`
+            message: `${(targetUser.role || 'user').replace(/_/g, ' ').toUpperCase()} account '${targetUser.full_name}' deleted successfully`
           });
         }
 
@@ -2310,7 +2334,7 @@ const server = http.createServer(async (req, res) => {
             JOIN courses co ON s.course_id = co.id
             ORDER BY s.semester, s.code ASC
           `).all();
-          const staffList = db.prepare("SELECT id, full_name, designation, email FROM users WHERE role = 'staff' AND is_active = 1 ORDER BY full_name ASC").all();
+          const staffList = db.prepare("SELECT id, full_name, designation, email FROM users WHERE role IN ('staff', 'assistant_professor') AND is_active = 1 ORDER BY full_name ASC").all();
 
           return sendJson(res, 200, {
             success: true,
@@ -2691,7 +2715,7 @@ const server = http.createServer(async (req, res) => {
                      'No' as "Face Verified"
               FROM users u
               LEFT JOIN departments d ON u.department_id = d.id
-              WHERE u.role IN ('staff', 'hod') AND u.is_active = 1
+              WHERE u.role IN ('staff', 'assistant_professor', 'hod') AND u.is_active = 1
               ORDER BY u.full_name ASC
             `).all();
           }

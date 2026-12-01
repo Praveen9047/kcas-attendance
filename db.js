@@ -82,7 +82,7 @@ function initSchema() {
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
       salt TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin', 'hod', 'staff', 'student')),
+      role TEXT NOT NULL CHECK(role IN ('admin', 'principal', 'vice_principal', 'hod', 'assistant_professor', 'staff', 'student')),
       full_name TEXT NOT NULL,
       email TEXT,
       phone TEXT,
@@ -304,12 +304,14 @@ function runMigrations() {
       console.log('User column pre-migration note:', colErr.message);
     }
 
-    // 3. Ensure users table allows 'hod' role
+    // 3. Ensure users table allows all faculty & leadership roles
     try {
-      db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_hod_probe__', 'h', 's', 'hod', 'Probe')").run();
-      db.prepare("DELETE FROM users WHERE username = '__temp_hod_probe__'").run();
+      db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_vp_probe__', 'h', 's', 'vice_principal', 'Probe')").run();
+      db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_ap_probe__', 'h', 's', 'assistant_professor', 'Probe')").run();
+      db.prepare("DELETE FROM users WHERE username IN ('__temp_vp_probe__', '__temp_ap_probe__')").run();
     } catch (e) {
-      console.log('Migrating users table check constraint to support HOD role...');
+      try { db.prepare("DELETE FROM users WHERE username IN ('__temp_vp_probe__', '__temp_ap_probe__')").run(); } catch (ign) {}
+      console.log('Migrating users table check constraint to support Principal, Vice Principal, HOD & Assistant Professor roles...');
       try {
         db.exec('PRAGMA foreign_keys = OFF;');
         db.exec(`
@@ -318,7 +320,7 @@ function runMigrations() {
             username TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
             salt TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('admin', 'hod', 'staff', 'student')),
+            role TEXT NOT NULL CHECK(role IN ('admin', 'principal', 'vice_principal', 'hod', 'assistant_professor', 'staff', 'student')),
             full_name TEXT NOT NULL,
             email TEXT,
             phone TEXT,
@@ -393,7 +395,7 @@ function runMigrations() {
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_latitude', '10.9234', 'KCAS campus latitude')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_longitude', '78.0772', 'KCAS campus longitude')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_radius_meters', '100', 'Strict campus geofence boundary radius (100 meters)')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.1.5', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.0', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:10', 'Morning check-in on-time cutoff (10:10 AM)')").run();
