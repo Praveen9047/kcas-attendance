@@ -484,9 +484,9 @@ const server = http.createServer(async (req, res) => {
           collegeName: settings.college_name || 'Krishna College of Arts and Science (KCAS)',
           collegeAddress: settings.college_address || 'Palayam Road, Karur, Tamil Nadu 621301',
           collegePincode: settings.college_pincode || '621301',
-          campusLatitude: parseFloat(settings.campus_latitude || '10.9234'),
-          campusLongitude: parseFloat(settings.campus_longitude || '78.0772'),
-          campusRadiusMeters: parseInt(settings.campus_radius_meters || '350', 10),
+          campusLatitude: parseFloat(settings.campus_latitude || '10.730227'),
+          campusLongitude: parseFloat(settings.campus_longitude || '78.222307'),
+          campusRadiusMeters: parseInt(settings.campus_radius_meters || '100', 10),
           locationVerificationEnabled: true,
           studentQrEnabled: settings.student_qr_enabled === '1',
           lowAttendanceThreshold: parseInt(settings.low_attendance_threshold || '75', 10)
@@ -767,8 +767,8 @@ const server = http.createServer(async (req, res) => {
 
           // Enforce Campus Geofence (100-meter restriction)
           const settings = getSettings();
-          const campusLat = parseFloat(settings.campus_latitude || '10.9234');
-          const campusLng = parseFloat(settings.campus_longitude || '78.0772');
+          const campusLat = parseFloat(settings.campus_latitude || '10.730227');
+          const campusLng = parseFloat(settings.campus_longitude || '78.222307');
           const maxRadius = parseInt(settings.campus_radius_meters || '100', 10);
 
           if (latitude == null || longitude == null) {
@@ -866,8 +866,8 @@ const server = http.createServer(async (req, res) => {
 
           // Enforce Campus Geofence (100-meter restriction)
           const settings = getSettings();
-          const campusLat = parseFloat(settings.campus_latitude || '10.9234');
-          const campusLng = parseFloat(settings.campus_longitude || '78.0772');
+          const campusLat = parseFloat(settings.campus_latitude || '10.730227');
+          const campusLng = parseFloat(settings.campus_longitude || '78.222307');
           const maxRadius = parseInt(settings.campus_radius_meters || '100', 10);
 
           if (latitude == null || longitude == null) {

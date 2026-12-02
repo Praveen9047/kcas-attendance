@@ -40,9 +40,9 @@ const App = {
     '5': '02:15 PM - 03:00 PM'
   },
 
-  // Campus constants (KCAS Palayam Road, Karur 621301)
-  CAMPUS_LAT: 10.9234,
-  CAMPUS_LNG: 78.0772,
+  // Campus constants (Exact KCAS Campus Pin: https://maps.app.goo.gl/XErYNkR2fSjoJaug7)
+  CAMPUS_LAT: 10.730227,
+  CAMPUS_LNG: 78.222307,
   CAMPUS_RADIUS_METERS: 100,
 
   // -------------------------------------------------------------
@@ -189,6 +189,7 @@ const App = {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
+      this.syncCampusLocationConfig().catch(() => {});
 
       window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
@@ -1182,7 +1183,8 @@ const App = {
 
     modal.style.display = 'flex';
 
-    // Run GPS & Camera acquisition concurrently
+    // Refresh latest campus geofence from server before running GPS + Camera acquisition
+    await this.syncCampusLocationConfig().catch(() => {});
     this.acquireCampusGps();
 
     try {
@@ -1243,8 +1245,27 @@ const App = {
       if (gpsEl) gpsEl.innerHTML = `<span style="color:#059669;">✓ Verified inside campus (${distanceMeters}m from KCAS Center)</span>`;
     } else {
       this.isOutsideCampus = true;
-      if (gpsEl) gpsEl.innerHTML = `<span style="color:#DC2626;">⚠️ Outside 100m Campus Radius (${distanceMeters}m away). Attendance restricted to Palayam Road campus.</span>`;
+      if (gpsEl) gpsEl.innerHTML = `<span style="color:#DC2626;">⚠️ Outside ${this.CAMPUS_RADIUS_METERS}m Campus Radius (${distanceMeters}m away). Attendance restricted to KCAS campus.</span>`;
     }
+  },
+
+  async syncCampusLocationConfig() {
+    try {
+      const info = await API.getPublicInfo();
+      if (info && Number.isFinite(Number(info.campusLatitude)) && Number.isFinite(Number(info.campusLongitude))) {
+        this.CAMPUS_LAT = Number(info.campusLatitude);
+        this.CAMPUS_LNG = Number(info.campusLongitude);
+      }
+      if (info && Number.isFinite(Number(info.campusRadiusMeters)) && Number(info.campusRadiusMeters) > 0) {
+        this.CAMPUS_RADIUS_METERS = Number(info.campusRadiusMeters);
+      }
+      const latInput = document.getElementById('settingCampusLat');
+      const lngInput = document.getElementById('settingCampusLng');
+      const radInput = document.getElementById('settingCampusRadius');
+      if (latInput) latInput.value = String(this.CAMPUS_LAT);
+      if (lngInput) lngInput.value = String(this.CAMPUS_LNG);
+      if (radInput) radInput.value = String(this.CAMPUS_RADIUS_METERS);
+    } catch (e) {}
   },
 
   captureFaceSnapshot() {
@@ -1285,7 +1306,7 @@ const App = {
           resultBox.style.border = '1px solid #FECDD3';
           resultBox.innerHTML = `
             <strong style="color:#DC2626; font-size:14px; display:block;">❌ GPS Geofence Verification Failed</strong>
-            <span style="font-size:12px; color:#B91C1C;">You must be within 100m of KCAS Campus to mark attendance.</span>
+            <span style="font-size:12px; color:#B91C1C;">You must be within ${this.CAMPUS_RADIUS_METERS}m of KCAS Campus to mark attendance.</span>
           `;
         }
         if (confirmBtn) confirmBtn.style.display = 'none';
@@ -1788,7 +1809,10 @@ const App = {
     else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();
     else if (tab === 'reports') this.renderAnalyticsCanvas();
-    else if (tab === 'settings') this.loadCloudBackupStatus();
+    else if (tab === 'settings') {
+      this.syncCampusLocationConfig();
+      this.loadCloudBackupStatus();
+    }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
@@ -3048,10 +3072,34 @@ const App = {
         campus_radius_meters: radius
       });
 
+      this.CAMPUS_LAT = parseFloat(lat) || this.CAMPUS_LAT;
+      this.CAMPUS_LNG = parseFloat(lng) || this.CAMPUS_LNG;
+      this.CAMPUS_RADIUS_METERS = parseInt(radius, 10) || this.CAMPUS_RADIUS_METERS;
       this.showToast('Institution settings and campus geofence updated.', 'success');
     } catch (err) {
       this.showToast(err.message, 'error');
     }
+  },
+
+  useCurrentGpsForCampusSetting() {
+    if (!('geolocation' in navigator)) {
+      this.showToast('GPS location is not available on this device.', 'error');
+      return;
+    }
+    this.showToast('Reading current phone GPS location...', 'info');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const latEl = document.getElementById('settingCampusLat');
+        const lngEl = document.getElementById('settingCampusLng');
+        if (latEl) latEl.value = pos.coords.latitude.toFixed(6);
+        if (lngEl) lngEl.value = pos.coords.longitude.toFixed(6);
+        this.showToast(`Captured GPS: ${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}. Click Save Geofence Settings to apply.`, 'success');
+      },
+      (err) => {
+        this.showToast('Unable to read GPS location: ' + err.message, 'error');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
   },
 
   async loadCloudBackupStatus() {

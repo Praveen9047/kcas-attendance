@@ -148,6 +148,10 @@ function createCloudSyncManager({ db }) {
         db.prepare('UPDATE sqlite_sequence SET seq = ? WHERE name = ?').run(maxRow ? maxRow.m : 0, seqName);
       }
 
+      // Upgrade legacy default campus placeholder coordinates if present in old backups
+      db.prepare("UPDATE settings SET value = '10.730227' WHERE key = 'campus_latitude' AND value = '10.9234'").run();
+      db.prepare("UPDATE settings SET value = '78.222307' WHERE key = 'campus_longitude' AND value = '78.0772'").run();
+
       db.exec('COMMIT;');
     } catch (err) {
       try { db.exec('ROLLBACK;'); } catch {}

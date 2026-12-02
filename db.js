@@ -388,14 +388,17 @@ function runMigrations() {
     if (!sessCols.includes('lesson_summary')) db.exec("ALTER TABLE attendance_sessions ADD COLUMN lesson_summary TEXT;");
     if (!sessCols.includes('lesson_photo')) db.exec("ALTER TABLE attendance_sessions ADD COLUMN lesson_photo TEXT;");
 
-    // 6. Strict College Campus Geofence Settings (100-meter radius, Palayam Road Karur)
+    // 6. Strict College Campus Geofence Settings (Exact KCAS Campus Pin: 10.730227, 78.222307 • Palayam Road, Karur 621301)
+    db.prepare("UPDATE settings SET value = '10.730227', description = 'KCAS campus latitude' WHERE key = 'campus_latitude' AND value = '10.9234'").run();
+    db.prepare("UPDATE settings SET value = '78.222307', description = 'KCAS campus longitude' WHERE key = 'campus_longitude' AND value = '78.0772'").run();
+
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('college_name', 'Krishna College of Arts and Science (KCAS)', 'Official college name')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('college_address', 'Palayam Road, Karur, Tamil Nadu 621301', 'Campus location address')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('college_pincode', '621301', 'Campus postal pincode')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_latitude', '10.9234', 'KCAS campus latitude')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_longitude', '78.0772', 'KCAS campus longitude')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('campus_radius_meters', '100', 'Strict campus geofence boundary radius (100 meters)')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.0', 'Current production application release version')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('campus_latitude', '10.730227', 'KCAS campus latitude')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('campus_longitude', '78.222307', 'KCAS campus longitude')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('campus_radius_meters', '100', 'Strict campus geofence boundary radius (100 meters)')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.4', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:10', 'Morning check-in on-time cutoff (10:10 AM)')").run();
@@ -450,9 +453,9 @@ function seedDatabase() {
     ['late_grace_minutes', '10', 'Grace period in minutes before marked Late'],
     ['absent_grace_minutes', '25', 'Cutoff in minutes after which attendance is marked Absent'],
     ['location_verification_enabled', '0', 'Enforce student physical presence within campus coordinates (1=enabled, 0=disabled)'],
-    ['campus_latitude', '10.9234', 'KCAS campus latitude'],
-    ['campus_longitude', '78.0772', 'KCAS campus longitude'],
-    ['campus_radius_meters', '350', 'Allowed geofence radius around campus in meters'],
+    ['campus_latitude', '10.730227', 'KCAS campus latitude'],
+    ['campus_longitude', '78.222307', 'KCAS campus longitude'],
+    ['campus_radius_meters', '100', 'Allowed geofence radius around campus in meters'],
     ['low_attendance_threshold', '75', 'Attendance percentage threshold requiring warning alert'],
     ['academic_year', '2026-2027', 'Current academic year']
   ];

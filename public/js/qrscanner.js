@@ -110,15 +110,15 @@
       if (useCampusCoords) {
         // Krishna College of Arts and Science campus coordinates
         return {
-          latitude: 10.9234,
-          longitude: 78.0772,
+          latitude: 10.730227,
+          longitude: 78.222307,
           isSimulated: true
         };
       }
 
       return new Promise((resolve, reject) => {
         if (!navigator.geolocation) {
-          return resolve({ latitude: 10.9234, longitude: 78.0772, isSimulated: true });
+          return resolve({ latitude: 10.730227, longitude: 78.222307, isSimulated: true });
         }
 
         navigator.geolocation.getCurrentPosition(
@@ -133,8 +133,8 @@
             console.warn('Geolocation failed or denied, using simulated campus location:', err.message);
             // Default to KCAS Karur campus coordinates
             resolve({
-              latitude: 10.9234,
-              longitude: 78.0772,
+              latitude: 10.730227,
+              longitude: 78.222307,
               isSimulated: true
             });
           },
