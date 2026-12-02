@@ -2437,7 +2437,7 @@ const App = {
   },
 
   // -------------------------------------------------------------
-  // More & Settings Section (10 Structured Sections)
+  // More & Settings Section
   // -------------------------------------------------------------
   openMoreSettings() {
     this.hideAllViews();
@@ -2451,7 +2451,7 @@ const App = {
     if (profileCard) profileCard.style.display = isAdmin ? 'none' : 'block';
     if (profileMenu) profileMenu.style.display = isAdmin ? 'none' : 'flex';
 
-    // Re-number visible Settings items cleanly (Admin: 1-9 without Profile; Staff & HOD: 1-10)
+    // Re-number visible Settings items cleanly (Admin: 1-5 without Profile; Staff/HOD/Principal/VP: 1-6)
     const container = document.getElementById('settingsItemsContainer');
     if (container) {
       let idx = 1;
@@ -2809,45 +2809,6 @@ const App = {
     if (modal) modal.style.display = 'none';
   },
 
-  triggerShareApp() {
-    const shareData = {
-      title: 'KCAS Attendance Management System',
-      text: 'Download official KCAS Faculty Attendance Application (Krishna College of Arts and Science, Karur 621301):',
-      url: 'https://kcas-attendance.onrender.com'
-    };
-
-    if (navigator.share) {
-      navigator.share(shareData).catch(() => {});
-    } else {
-      const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareData.text + ' ' + shareData.url)}`;
-      window.open(waUrl, '_blank');
-    }
-  },
-
-  openRateAppModal() {
-    const modal = document.getElementById('rateAppModal');
-    if (modal) modal.style.display = 'flex';
-  },
-
-  closeRateAppModal() {
-    const modal = document.getElementById('rateAppModal');
-    if (modal) modal.style.display = 'none';
-  },
-
-  setAppRating(num) {
-    this.selectedRating = num;
-    const stars = document.querySelectorAll('#starRatingBox span');
-    stars.forEach((s, idx) => {
-      if (idx < num) s.classList.add('active');
-      else s.classList.remove('active');
-    });
-  },
-
-  submitAppRating() {
-    this.showToast(`Thank you for rating KCAS Attendance ${this.selectedRating} Stars!`, 'success');
-    this.closeRateAppModal();
-  },
-
   openAppInfoModal() {
     const modal = document.getElementById('appInfoModal');
     if (modal) modal.style.display = 'flex';
@@ -2858,16 +2819,6 @@ const App = {
     if (modal) modal.style.display = 'none';
   },
 
-  openPrivacyPolicyModal() {
-    const modal = document.getElementById('privacyPolicyModal');
-    if (modal) modal.style.display = 'flex';
-  },
-
-  closePrivacyPolicyModal() {
-    const modal = document.getElementById('privacyPolicyModal');
-    if (modal) modal.style.display = 'none';
-  },
-
   openTermsModal() {
     const modal = document.getElementById('termsModal');
     if (modal) modal.style.display = 'flex';
@@ -2875,16 +2826,6 @@ const App = {
 
   closeTermsModal() {
     const modal = document.getElementById('termsModal');
-    if (modal) modal.style.display = 'none';
-  },
-
-  openHelpSupportModal() {
-    const modal = document.getElementById('helpSupportModal');
-    if (modal) modal.style.display = 'flex';
-  },
-
-  closeHelpSupportModal() {
-    const modal = document.getElementById('helpSupportModal');
     if (modal) modal.style.display = 'none';
   },
 

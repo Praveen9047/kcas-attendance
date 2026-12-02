@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.2.4">
+  <link rel="stylesheet" href="css/style.css?v=1.2.5">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -1591,84 +1591,36 @@
           <span class="settings-arrow">➔</span>
         </div>
 
-        <!-- 4. Share App -->
-        <div class="settings-item" onclick="App.triggerShareApp()">
-          <div class="settings-item-left">
-            <div class="settings-icon-box">📤</div>
-            <div>
-              <span class="settings-title" data-base-title="Share App">4. Share App</span>
-              <span class="settings-desc">Share official KCAS Attendance APK link via WhatsApp</span>
-            </div>
-          </div>
-          <span class="settings-arrow">➔</span>
-        </div>
-
-        <!-- 5. Rate App -->
-        <div class="settings-item" onclick="App.openRateAppModal()">
-          <div class="settings-item-left">
-            <div class="settings-icon-box">⭐</div>
-            <div>
-              <span class="settings-title" data-base-title="Rate App">5. Rate App</span>
-              <span class="settings-desc">Provide feedback and ratings for the mobile application</span>
-            </div>
-          </div>
-          <span class="settings-arrow">➔</span>
-        </div>
-
-        <!-- 6. App Information -->
+        <!-- 4. App Information -->
         <div class="settings-item" onclick="App.openAppInfoModal()">
           <div class="settings-item-left">
             <div class="settings-icon-box">ℹ️</div>
             <div>
-              <span class="settings-title" data-base-title="App Information">6. App Information</span>
-              <span class="settings-desc">Version 1.2.0 • Developer details • Release notes</span>
+              <span class="settings-title" data-base-title="App Information">4. App Information</span>
+              <span class="settings-desc">Version 1.2.5 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
         </div>
 
-        <!-- 7. Privacy Policy -->
-        <div class="settings-item" onclick="App.openPrivacyPolicyModal()">
-          <div class="settings-item-left">
-            <div class="settings-icon-box">🔒</div>
-            <div>
-              <span class="settings-title" data-base-title="Privacy Policy">7. Privacy Policy</span>
-              <span class="settings-desc">How camera selfies, GPS, and attendance data are protected</span>
-            </div>
-          </div>
-          <span class="settings-arrow">➔</span>
-        </div>
-
-        <!-- 8. Terms & Conditions -->
+        <!-- 5. Terms & Conditions -->
         <div class="settings-item" onclick="App.openTermsModal()">
           <div class="settings-item-left">
             <div class="settings-icon-box">📑</div>
             <div>
-              <span class="settings-title" data-base-title="Terms & Conditions">8. Terms & Conditions</span>
+              <span class="settings-title" data-base-title="Terms & Conditions">5. Terms & Conditions</span>
               <span class="settings-desc">Official KCAS faculty attendance and biometric policies</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
         </div>
 
-        <!-- 9. Help & Support -->
-        <div class="settings-item" onclick="App.openHelpSupportModal()">
-          <div class="settings-item-left">
-            <div class="settings-icon-box">💬</div>
-            <div>
-              <span class="settings-title" data-base-title="Help & Support">9. Help & Support</span>
-              <span class="settings-desc">Contact KCAS IT Desk and Administrative Office</span>
-            </div>
-          </div>
-          <span class="settings-arrow">➔</span>
-        </div>
-
-        <!-- 10. Logout -->
+        <!-- 6. Logout -->
         <div class="settings-item" onclick="API.logout()" style="border-color:#FECDD3;">
           <div class="settings-item-left">
             <div class="settings-icon-box" style="background:#FEF2F2; color:#DC2626;">🚪</div>
             <div>
-              <span class="settings-title" data-base-title="Logout" style="color:#DC2626;">10. Logout</span>
+              <span class="settings-title" data-base-title="Logout" style="color:#DC2626;">6. Logout</span>
               <span class="settings-desc">Sign out of this session securely</span>
             </div>
           </div>
@@ -2150,24 +2102,6 @@
     </div>
   </div>
 
-  <!-- Modal: Privacy Policy -->
-  <div id="privacyPolicyModal" class="modal-overlay" style="display:none;">
-    <div class="modal-content" style="max-width:500px; max-height:80vh; overflow-y:auto;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">🔒 Privacy Policy</h3>
-        <button class="btn btn-light btn-sm" onclick="App.closePrivacyPolicyModal()">✕</button>
-      </div>
-      <div style="font-size:12px; color:#475569; line-height:1.6;">
-        <p style="margin-bottom:8px;"><strong>1. Data Collection:</strong> KCAS Attendance collects faculty name, staff ID, department, registered profile photographs, and live selfie captures exclusively for institutional attendance verification.</p>
-        <p style="margin-bottom:8px;"><strong>2. Location Services:</strong> GPS coordinates are captured at check-in/out to verify presence within the college 100-meter campus radius. Real-time background tracking is never performed.</p>
-        <p style="margin-bottom:8px;"><strong>3. Biometric Verification:</strong> Facial features are compared client-side and verified against your administrative profile photo. Biometric data is never shared with third parties.</p>
-        <p style="margin-bottom:8px;"><strong>4. Teaching Records:</strong> Blackboard photographs and teaching notes are archived securely for academic accreditation and duty auditing.</p>
-        <p><strong>5. Retention & Security:</strong> Passwords and sessions use cryptographically secured hashing and token authentication.</p>
-      </div>
-      <button class="btn btn-primary" onclick="App.closePrivacyPolicyModal()" style="width:100%; margin-top:14px;">I Understand</button>
-    </div>
-  </div>
-
   <!-- Modal: Terms & Conditions -->
   <div id="termsModal" class="modal-overlay" style="display:none;">
     <div class="modal-content" style="max-width:500px; max-height:80vh; overflow-y:auto;">
@@ -2182,50 +2116,6 @@
         <p><strong>4. Leave Protocol:</strong> Leaves must be submitted in advance and are subject to approval by the Principal / Master Administrator.</p>
       </div>
       <button class="btn btn-primary" onclick="App.closeTermsModal()" style="width:100%; margin-top:14px;">Accept</button>
-    </div>
-  </div>
-
-  <!-- Modal: Help & Support -->
-  <div id="helpSupportModal" class="modal-overlay" style="display:none;">
-    <div class="modal-content" style="max-width:440px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">💬 Help & Support</h3>
-        <button class="btn btn-light btn-sm" onclick="App.closeHelpSupportModal()">✕</button>
-      </div>
-      <div style="font-size:13px; color:#0F172A; line-height:1.6;">
-        <p style="margin-bottom:10px;">For technical assistance with the KCAS Attendance app, contact the IT cell or Administration Office:</p>
-        <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px; margin-bottom:12px; font-size:12px;">
-          <div><strong>📞 Support Hotline:</strong> <a href="tel:9360158749" style="color:#0F172A; font-weight:600;">+91 9360158749</a></div>
-          <div style="margin-top:4px;"><strong>✉️ Official Email:</strong> <a href="mailto:info@karurkrishnacollege.ac.in" style="color:#B91C1C;">info@karurkrishnacollege.ac.in</a></div>
-          <div style="margin-top:4px;"><strong>✉️ Technical Email:</strong> <a href="mailto:kcasprogram@gmail.com" style="color:#B91C1C;">kcasprogram@gmail.com</a></div>
-          <div style="margin-top:4px;"><strong>🌐 Website:</strong> <a href="https://karurkrishnacollege.ac.in/" target="_blank" style="color:#B91C1C;">https://karurkrishnacollege.ac.in/</a></div>
-          <div style="margin-top:4px;"><strong>⏰ Office Hours:</strong> 09:00 AM – 05:00 PM (Mon–Sat)</div>
-        </div>
-      </div>
-      <button class="btn btn-primary" onclick="App.closeHelpSupportModal()" style="width:100%;">Close</button>
-    </div>
-  </div>
-
-  <!-- Modal: Rate App -->
-  <div id="rateAppModal" class="modal-overlay" style="display:none;">
-    <div class="modal-content" style="max-width:400px; text-align:center;">
-      <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">⭐ Rate KCAS Attendance App</h3>
-      <p style="font-size:12px; color:#64748B; margin:4px 0 10px;">Tap a star to rate your application experience:</p>
-      
-      <div class="star-rating" id="starRatingBox">
-        <span onclick="App.setAppRating(1)">★</span>
-        <span onclick="App.setAppRating(2)">★</span>
-        <span onclick="App.setAppRating(3)">★</span>
-        <span onclick="App.setAppRating(4)">★</span>
-        <span onclick="App.setAppRating(5)">★</span>
-      </div>
-
-      <textarea id="rateAppComment" class="form-textarea" rows="3" placeholder="Tell us your feedback or feature suggestions..."></textarea>
-      
-      <div style="display:flex; gap:8px; margin-top:12px;">
-        <button class="btn btn-light" style="flex:1;" onclick="App.closeRateAppModal()">Cancel</button>
-        <button class="btn btn-primary" style="flex:1;" onclick="App.submitAppRating()">Submit</button>
-      </div>
     </div>
   </div>
 
@@ -2264,8 +2154,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.4" defer></script>
-  <script src="js/api.js?v=1.2.4" defer></script>
-  <script src="js/app.js?v=1.2.4" defer></script>
+  <script src="js/charts.js?v=1.2.5" defer></script>
+  <script src="js/api.js?v=1.2.5" defer></script>
+  <script src="js/app.js?v=1.2.5" defer></script>
 </body>
 </html>
