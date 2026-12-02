@@ -18,12 +18,14 @@ const App = {
   departmentsCache: [],
   classesCache: [],
   adminUsersCache: [],
+  _adminUsersMap: {},
+  editingUserId: null,
+  editProfilePhotoBase64: null,
   adminCheckInsCache: [],
   adminLeavesCache: [],
   _photoCache: {},
   _leaveCache: {},
-  periodPhotoBase64: null,
-  hodPeriodPhotoBase64: null,
+  periodPhotos: {},
   adminCurrentTab: 'overview',
   hodCurrentTab: 'attendance',
   staffCurrentTab: 'duty',
@@ -125,6 +127,17 @@ const App = {
 
   isFacultyRole(role = this.currentUser?.role) {
     return role === 'staff' || role === 'assistant_professor';
+  },
+
+  getRoleUiPrefix(role = this.currentUser?.role) {
+    if (role === 'hod') return 'hod';
+    if (role === 'principal' || role === 'vice_principal') return 'oversight';
+    return 'staff';
+  },
+
+  getPeriodElId(mode, suffix) {
+    if (!mode || mode === 'staff') return suffix.charAt(0).toLowerCase() + suffix.slice(1);
+    return `${mode}${suffix}`;
   },
 
   compressImage(file, maxWidth = 800, quality = 0.72) {
@@ -488,6 +501,7 @@ const App = {
       if (desktopTabs) {
         desktopTabs.innerHTML = `
           <button class="tab-btn active" data-nav="overview" onclick="App.switchAdminTab('overview')">📊 Overview</button>
+          <button class="tab-btn" data-nav="myattendance" onclick="App.switchAdminTab('myattendance')">📸 My Check-In</button>
           <button class="tab-btn" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">🏫 Class Duties</button>
           <button class="tab-btn" data-nav="leaves" onclick="App.switchAdminTab('leaves')">🏖️ Leave Status</button>
           <button class="tab-btn" data-nav="reports" onclick="App.switchAdminTab('reports')">📈 Reports</button>
@@ -500,14 +514,14 @@ const App = {
           <button class="mobile-nav-item active" data-nav="overview" onclick="App.switchAdminTab('overview')">
             <span class="icon">📊</span><span>Overview</span>
           </button>
+          <button class="mobile-nav-item" data-nav="myattendance" onclick="App.switchAdminTab('myattendance')">
+            <span class="icon">📸</span><span>Check In</span>
+          </button>
           <button class="mobile-nav-item" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">
             <span class="icon">🏫</span><span>Duties</span>
           </button>
           <button class="mobile-nav-item" data-nav="leaves" onclick="App.switchAdminTab('leaves')">
             <span class="icon">🏖️</span><span>Leaves</span>
-          </button>
-          <button class="mobile-nav-item" data-nav="reports" onclick="App.switchAdminTab('reports')">
-            <span class="icon">📈</span><span>Reports</span>
           </button>
           <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
             <span class="icon">⚙️</span><span>More</span>
@@ -615,11 +629,11 @@ const App = {
     const gpsStatusIn = document.getElementById(`${prefix}GpsStatusIn`);
     const faceStatusIn = document.getElementById(`${prefix}FaceStatusIn`);
 
-    const isHod = prefix === 'hod';
-    const quickBadge = isHod ? document.getElementById('hodQuickStatusBadge') : null;
-    const quickTime = isHod ? document.getElementById('hodQuickCheckInTime') : null;
-    const quickInBtn = isHod ? document.getElementById('hodQuickCheckInBtn') : null;
-    const quickOutBtn = isHod ? document.getElementById('hodQuickCheckOutBtn') : null;
+    const hasQuickStrip = prefix === 'hod' || prefix === 'oversight';
+    const quickBadge = hasQuickStrip ? document.getElementById(`${prefix}QuickStatusBadge`) : null;
+    const quickTime = hasQuickStrip ? document.getElementById(`${prefix}QuickCheckInTime`) : null;
+    const quickInBtn = hasQuickStrip ? document.getElementById(`${prefix}QuickCheckInBtn`) : null;
+    const quickOutBtn = hasQuickStrip ? document.getElementById(`${prefix}QuickCheckOutBtn`) : null;
 
     if (checkIn && checkIn.check_in_time) {
       const formattedIn = this.formatTime(checkIn.check_in_time);
@@ -718,7 +732,7 @@ const App = {
     const optionsHtml = '<option value="">-- Select Department --</option>' +
       this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)} (${this.escapeHtml(d.code)})</option>`).join('');
 
-    ['periodDeptSelect', 'hodPeriodDeptSelect'].forEach(id => {
+    ['periodDeptSelect', 'hodPeriodDeptSelect', 'oversightPeriodDeptSelect'].forEach(id => {
       const deptSelect = document.getElementById(id);
       if (deptSelect) {
         const currentVal = deptSelect.value;
@@ -729,8 +743,8 @@ const App = {
   },
 
   handlePeriodDeptChange(mode = 'staff') {
-    const deptSelect = document.getElementById(mode === 'hod' ? 'hodPeriodDeptSelect' : 'periodDeptSelect');
-    const classSelect = document.getElementById(mode === 'hod' ? 'hodPeriodClassSelect' : 'periodClassSelect');
+    const deptSelect = document.getElementById(this.getPeriodElId(mode, 'PeriodDeptSelect'));
+    const classSelect = document.getElementById(this.getPeriodElId(mode, 'PeriodClassSelect'));
     if (!deptSelect || !classSelect) return;
 
     const deptId = parseInt(deptSelect.value, 10);
@@ -745,8 +759,8 @@ const App = {
   },
 
   handlePeriodNumberChange(mode = 'staff') {
-    const numEl = document.getElementById(mode === 'hod' ? 'hodPeriodNumberSelect' : 'periodNumberSelect');
-    const timeEl = document.getElementById(mode === 'hod' ? 'hodPeriodTimeInput' : 'periodTimeInput');
+    const numEl = document.getElementById(this.getPeriodElId(mode, 'PeriodNumberSelect'));
+    const timeEl = document.getElementById(this.getPeriodElId(mode, 'PeriodTimeInput'));
     if (!numEl || !timeEl) return;
     const slot = this.PERIOD_TIME_SLOTS[numEl.value] || '';
     if (slot) timeEl.placeholder = `Auto: ${slot}`;
@@ -836,9 +850,9 @@ const App = {
       const res = await API.getAttendanceCalendar(this.calendarMonth, this.calendarYear);
       this.calendarData = res.calendar || res.calendarDays || [];
 
-      const isHod = this.currentUser && this.currentUser.role === 'hod';
-      const titleEl = document.getElementById(isHod ? 'hodCalendarMonthYear' : 'staffCalendarMonthYear');
-      const gridEl = document.getElementById(isHod ? 'hodCalendarGrid' : 'staffCalendarGrid');
+      const prefix = this.getRoleUiPrefix();
+      const titleEl = document.getElementById(`${prefix}CalendarMonthYear`);
+      const gridEl = document.getElementById(`${prefix}CalendarGrid`);
 
       if (titleEl) {
         const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -973,13 +987,9 @@ const App = {
 
     try {
       const compressed = await this.compressImage(file, 900, 0.72);
-      if (mode === 'hod') {
-        this.hodPeriodPhotoBase64 = compressed;
-      } else {
-        this.periodPhotoBase64 = compressed;
-      }
-      const previewBox = document.getElementById(mode === 'hod' ? 'hodPeriodPhotoPreviewBox' : 'periodPhotoPreviewBox');
-      const previewImg = document.getElementById(mode === 'hod' ? 'hodPeriodPhotoPreview' : 'periodPhotoPreview');
+      this.periodPhotos[mode] = compressed;
+      const previewBox = document.getElementById(this.getPeriodElId(mode, 'PeriodPhotoPreviewBox'));
+      const previewImg = document.getElementById(this.getPeriodElId(mode, 'PeriodPhotoPreview'));
       if (previewImg) previewImg.src = compressed;
       if (previewBox) previewBox.style.display = 'block';
     } catch (err) {
@@ -988,7 +998,7 @@ const App = {
   },
 
   snapPeriodPhotoCamera(mode = 'staff') {
-    const input = document.getElementById(mode === 'hod' ? 'hodPeriodPhotoInput' : 'periodPhotoInput');
+    const input = document.getElementById(this.getPeriodElId(mode, 'PeriodPhotoInput'));
     if (input) {
       input.setAttribute('capture', 'environment');
       input.click();
@@ -998,16 +1008,15 @@ const App = {
   async handlePeriodLogSubmit(e, mode = 'staff') {
     if (e && e.preventDefault) e.preventDefault();
 
-    const isHod = mode === 'hod';
-    const deptSelect = document.getElementById(isHod ? 'hodPeriodDeptSelect' : 'periodDeptSelect');
-    const classSelect = document.getElementById(isHod ? 'hodPeriodClassSelect' : 'periodClassSelect');
-    const periodNumber = document.getElementById(isHod ? 'hodPeriodNumberSelect' : 'periodNumberSelect').value;
-    const subject = document.getElementById(isHod ? 'hodPeriodSubjectInput' : 'periodSubjectInput').value.trim();
-    const lessonTopic = document.getElementById(isHod ? 'hodPeriodLessonTopic' : 'periodLessonTopic').value.trim();
-    const periodTime = document.getElementById(isHod ? 'hodPeriodTimeInput' : 'periodTimeInput').value.trim();
-    const lessonSummary = document.getElementById(isHod ? 'hodPeriodLessonSummary' : 'periodLessonSummary').value.trim();
-    const submitBtn = document.getElementById(isHod ? 'hodPeriodSubmitBtn' : 'periodSubmitBtn');
-    const photoBase64 = isHod ? this.hodPeriodPhotoBase64 : this.periodPhotoBase64;
+    const deptSelect = document.getElementById(this.getPeriodElId(mode, 'PeriodDeptSelect'));
+    const classSelect = document.getElementById(this.getPeriodElId(mode, 'PeriodClassSelect'));
+    const periodNumber = document.getElementById(this.getPeriodElId(mode, 'PeriodNumberSelect')).value;
+    const subject = document.getElementById(this.getPeriodElId(mode, 'PeriodSubjectInput')).value.trim();
+    const lessonTopic = document.getElementById(this.getPeriodElId(mode, 'PeriodLessonTopic')).value.trim();
+    const periodTime = document.getElementById(this.getPeriodElId(mode, 'PeriodTimeInput')).value.trim();
+    const lessonSummary = document.getElementById(this.getPeriodElId(mode, 'PeriodLessonSummary')).value.trim();
+    const submitBtn = document.getElementById(this.getPeriodElId(mode, 'PeriodSubmitBtn'));
+    const photoBase64 = this.periodPhotos[mode];
 
     if (!deptSelect.value || !classSelect.value || !subject || !lessonTopic || !lessonSummary) {
       this.showToast('Please fill all mandatory class duty fields', 'error');
@@ -1033,22 +1042,24 @@ const App = {
       });
 
       this.showToast('Class period duty log recorded successfully!', 'success');
-      document.getElementById(isHod ? 'hodPeriodLogForm' : 'periodLogForm').reset();
-      const previewBox = document.getElementById(isHod ? 'hodPeriodPhotoPreviewBox' : 'periodPhotoPreviewBox');
+      document.getElementById(this.getPeriodElId(mode, 'PeriodLogForm')).reset();
+      const previewBox = document.getElementById(this.getPeriodElId(mode, 'PeriodPhotoPreviewBox'));
       if (previewBox) previewBox.style.display = 'none';
-      if (isHod) this.hodPeriodPhotoBase64 = null;
-      else this.periodPhotoBase64 = null;
+      this.periodPhotos[mode] = null;
 
       await this.loadMyPeriodLogs();
-      if (isHod || (this.currentUser && this.currentUser.role === 'hod')) {
+      if (mode === 'hod' || (this.currentUser && this.currentUser.role === 'hod')) {
         await this.loadHodDashboard();
+      } else if (mode === 'oversight' || (this.currentUser && (this.currentUser.role === 'principal' || this.currentUser.role === 'vice_principal'))) {
+        await Promise.all([this.loadAdminPeriodLogs(), this.loadAdminDashboard()]);
       }
     } catch (err) {
       this.showToast(err.message, 'error');
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = `<span>🚀 ${isHod ? 'Submit My Class Period Duty' : 'Submit Class Period Duty'}</span>`;
+        const label = mode === 'staff' ? 'Submit Class Period Duty' : 'Submit My Class Period Duty';
+        submitBtn.innerHTML = `<span>🚀 ${label}</span>`;
       }
     }
   },
@@ -1056,7 +1067,7 @@ const App = {
   async loadMyPeriodLogs() {
     try {
       const res = await API.getMyPeriodLogs();
-      const tbodyId = (this.currentUser && this.currentUser.role === 'hod') ? 'hodMyLogsTableBody' : 'staffMyLogsTableBody';
+      const tbodyId = `${this.getRoleUiPrefix()}MyLogsTableBody`;
       this.renderMyPeriodLogs(tbodyId, res.logs || []);
     } catch (e) {}
   },
@@ -1619,9 +1630,9 @@ const App = {
   async loadAdminDashboard() {
     try {
       const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
-      const [data, usersRes, acadRes] = await Promise.all([
+      const [data, auxRes, acadRes] = await Promise.all([
         API.getAdminDashboard(),
-        isAdminOnly ? API.getAdminUsers().catch(() => ({ users: [] })) : Promise.resolve({ users: [] }),
+        isAdminOnly ? API.getAdminUsers().catch(() => ({ users: [] })) : API.getStaffDashboard().catch(() => ({})),
         API.getAcademicStructure().catch(() => ({ departments: [], classes: [] }))
       ]);
 
@@ -1639,11 +1650,17 @@ const App = {
 
       const qaTitle = document.getElementById('adminQuickActionsTitle');
       if (qaTitle) {
-        qaTitle.textContent = isAdminOnly ? '⚡ Master Admin Quick Actions' : '⚡ College Oversight Quick Actions';
+        qaTitle.textContent = isAdminOnly ? '⚡ Master Admin Quick Actions' : '⚡ College Oversight & Teaching Actions';
       }
       document.querySelectorAll('#adminQuickActionsCard [data-admin-only="true"]').forEach(btn => {
         btn.style.display = isAdminOnly ? '' : 'none';
       });
+      document.querySelectorAll('#adminQuickActionsCard [data-oversight-only="true"]').forEach(btn => {
+        btn.style.display = isAdminOnly ? 'none' : '';
+      });
+
+      const oversightDutySec = document.getElementById('oversightDutySubmissionSection');
+      if (oversightDutySec) oversightDutySec.style.display = isAdminOnly ? 'none' : 'block';
 
       const leavesSubtitle = document.getElementById('adminLeavesSubtitle');
       if (leavesSubtitle) {
@@ -1674,12 +1691,26 @@ const App = {
 
       // Users & Academic Caches populated cleanly in 1 roundtrip
       if (isAdminOnly) {
-        this.adminUsersCache = usersRes.users || [];
+        this.adminUsersCache = auxRes.users || [];
         this.filterAdminUsers();
       }
 
-      this.departmentsCache = acadRes.departments || [];
-      this.classesCache = acadRes.classes || [];
+      this.departmentsCache = (acadRes.departments && acadRes.departments.length > 0) ? acadRes.departments : (auxRes.departments || []);
+      this.classesCache = (acadRes.classes && acadRes.classes.length > 0) ? acadRes.classes : (auxRes.classes || []);
+
+      if (!isAdminOnly) {
+        if (auxRes.user) {
+          this.currentUser = { ...this.currentUser, ...auxRes.user };
+          localStorage.setItem(API.USER_KEY, JSON.stringify(this.currentUser));
+        }
+        const checkIn = auxRes.today_check_in || auxRes.todayAttendance || null;
+        this.renderBiometricCard('oversight', checkIn);
+        this.populatePeriodDropdowns();
+        this.renderMyPeriodLogs('oversightMyLogsTableBody', auxRes.myTodayLogs || []);
+        this.renderAttendanceHistory('oversightHistoryTableBody', auxRes.recent_history || auxRes.recentHistory || []);
+        this.renderStaffCalendar().catch(() => {});
+      }
+
       const newUserDept = document.getElementById('newUserDept');
       if (newUserDept && this.departmentsCache.length > 0) {
         newUserDept.innerHTML = '<option value="">All Departments / Administration (Optional)</option>' +
@@ -1701,7 +1732,11 @@ const App = {
       this.showToast('Only Master Administrator can manage users or settings.', 'warning');
       return;
     }
-    if (key === 'users_staff') {
+    if (key === 'myattendance') {
+      this.switchAdminTab('myattendance');
+    } else if (key === 'myduty' || key === 'duty') {
+      this.switchAdminTab('periodlogs');
+    } else if (key === 'users_staff') {
       this.switchAdminTab('users');
       const search = document.getElementById('adminUserSearchInput');
       if (search) { search.value = ''; this.filterAdminUsers(); }
@@ -1713,8 +1748,6 @@ const App = {
       this.switchAdminTab('overview');
     } else if (key === 'depts') {
       this.switchAdminTab('academics');
-    } else if (key === 'duty') {
-      this.switchAdminTab('periodlogs');
     } else if (key === 'leaves') {
       this.switchAdminTab('leaves');
     } else if (key === 'reports' || key === 'analytics') {
@@ -1731,20 +1764,27 @@ const App = {
     if (!isAdminOnly && ['users', 'settings', 'broadcast', 'audit'].includes(tab)) {
       tab = 'overview';
     }
+    if (isAdminOnly && tab === 'myattendance') {
+      tab = 'overview';
+    }
     this.adminCurrentTab = tab;
     this.hideAllViews();
     const adminView = document.getElementById('adminDashboardView');
     if (adminView) adminView.style.display = 'block';
     this.setActiveNavTab(tab);
 
-    const subViews = ['overview', 'users', 'periodlogs', 'leaves', 'reports', 'academics', 'settings', 'broadcast', 'audit'];
+    const subViews = ['overview', 'myattendance', 'users', 'periodlogs', 'leaves', 'reports', 'academics', 'settings', 'broadcast', 'audit'];
     subViews.forEach(t => {
       const el = document.getElementById('adminTab' + t.charAt(0).toUpperCase() + t.slice(1));
       if (el) el.style.display = (t === tab) ? 'block' : 'none';
     });
 
-    if (tab === 'periodlogs') this.loadAdminPeriodLogs();
-    else if (tab === 'leaves') this.loadAdminLeaves();
+    if (tab === 'myattendance') {
+      this.renderStaffCalendar().catch(() => {});
+    } else if (tab === 'periodlogs') {
+      this.loadAdminPeriodLogs();
+      if (!isAdminOnly) this.loadMyPeriodLogs();
+    } else if (tab === 'leaves') this.loadAdminLeaves();
     else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();
     else if (tab === 'reports') this.renderAnalyticsCanvas();
@@ -1842,6 +1882,9 @@ const App = {
       return;
     }
 
+    this._adminUsersMap = {};
+    filtered.forEach(u => { this._adminUsersMap[u.id] = u; });
+
     tbody.innerHTML = filtered.map(u => `
       <tr>
         <td>
@@ -1852,9 +1895,12 @@ const App = {
         <td><span class="role-tag" style="background:${this.getRoleTagColor(u.role)};">${this.escapeHtml(this.formatRoleLabel(u.role))}</span></td>
         <td>${this.escapeHtml(u.department_name || ((u.role === 'principal' || u.role === 'vice_principal') ? 'Administration' : '-'))}</td>
         <td style="font-size:12px;">${this.escapeHtml(u.phone || '-')}</td>
-        <td><span class="status-badge status-present">ACTIVE</span></td>
+        <td><span class="status-badge ${u.is_active === 0 ? 'status-absent' : 'status-present'}">${u.is_active === 0 ? 'INACTIVE' : 'ACTIVE'}</span></td>
         <td>
           <div style="display:flex; gap:6px;">
+            <button class="btn btn-outline btn-sm" onclick="App.openEditUserModal(${u.id})" title="Edit Profile">
+              <span>✏️ Edit</span>
+            </button>
             <button class="btn btn-outline btn-sm" onclick="App.adminPromptResetPassword(${u.id}, '${this.escapeHtml(u.username)}')" title="Reset Password">
               <span>🔑 Reset</span>
             </button>
@@ -1888,15 +1934,106 @@ const App = {
     }
   },
 
-  openCreateUserModal() {
-    if (this.departmentsCache.length > 0) {
-      const newUserDept = document.getElementById('newUserDept');
-      if (newUserDept) {
-        newUserDept.innerHTML = '<option value="">All Departments / Administration (Optional)</option>' +
-          this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
-      }
+  populateDeptSelectOptions(selectEl, emptyLabel = 'All Departments / Administration (Optional)') {
+    if (!selectEl) return;
+    selectEl.innerHTML = `<option value="">${this.escapeHtml(emptyLabel)}</option>` +
+      (this.departmentsCache || []).map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
+  },
+
+  setSelectValueWithFallback(selectEl, val) {
+    if (!selectEl || val == null || val === '') return;
+    const hasOption = Array.from(selectEl.options).some(opt => opt.value === val);
+    if (!hasOption) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = val;
+      selectEl.appendChild(opt);
     }
+    selectEl.value = val;
+  },
+
+  configureUserModalMode(isEdit) {
+    const titleEl = document.getElementById('createUserModalTitle');
+    const pwdLabel = document.getElementById('newPasswordLabel');
+    const pwdInput = document.getElementById('newPassword');
+    const phoneInput = document.getElementById('newPhone');
+    const submitBtn = document.getElementById('createUserSubmitBtn');
+
+    if (titleEl) titleEl.textContent = isEdit ? '✏️ Edit Account Profile' : '➕ Register College Account';
+    if (pwdLabel) pwdLabel.textContent = isEdit ? 'New Password (Optional)' : 'Login Password';
+    if (pwdInput) {
+      pwdInput.required = !isEdit;
+      pwdInput.placeholder = isEdit ? 'Leave blank to keep current password' : '';
+    }
+    if (phoneInput) phoneInput.required = !isEdit;
+    if (submitBtn) submitBtn.innerHTML = `<span>${isEdit ? '💾 Save Profile Changes' : 'Register Account'}</span>`;
+  },
+
+  openCreateUserModal() {
+    this.editingUserId = null;
+    this.newUserPhotoBase64 = null;
+    const form = document.getElementById('createUserForm');
+    if (form) form.reset();
+
+    this.populateDeptSelectOptions(document.getElementById('newUserDept'));
+    this.configureUserModalMode(false);
+    const pwdInput = document.getElementById('newPassword');
+    if (pwdInput) pwdInput.value = 'kcas123';
+    const preview = document.getElementById('newUserPhotoPreview');
+    if (preview) preview.style.display = 'none';
+
     this.handleNewUserRoleChange();
+    const modal = document.getElementById('createUserModal');
+    if (modal) modal.style.display = 'flex';
+  },
+
+  openEditUserModal(userId) {
+    const u = this._adminUsersMap[userId];
+    if (!u) {
+      this.showToast('Account details not found.', 'error');
+      return;
+    }
+
+    this.editingUserId = u.id;
+    this.newUserPhotoBase64 = null;
+    const form = document.getElementById('createUserForm');
+    if (form) form.reset();
+
+    this.populateDeptSelectOptions(document.getElementById('newUserDept'));
+    this.configureUserModalMode(true);
+
+    const roleSelect = document.getElementById('newUserRole');
+    if (roleSelect) {
+      roleSelect.value = u.role === 'staff' ? 'assistant_professor' : (u.role || 'assistant_professor');
+    }
+    const nameEl = document.getElementById('newFullName');
+    const userEl = document.getElementById('newUsername');
+    const pwdEl = document.getElementById('newPassword');
+    const phoneEl = document.getElementById('newPhone');
+    const deptEl = document.getElementById('newUserDept');
+    const emailEl = document.getElementById('newEmail');
+    const addrEl = document.getElementById('newAddress');
+    const desigEl = document.getElementById('newDesignation');
+
+    if (nameEl) nameEl.value = u.full_name || '';
+    if (userEl) userEl.value = u.username || '';
+    if (pwdEl) pwdEl.value = '';
+    if (phoneEl) phoneEl.value = u.phone || '';
+    if (deptEl) deptEl.value = u.department_id ? String(u.department_id) : '';
+    if (emailEl) emailEl.value = u.email || '';
+    if (addrEl) addrEl.value = u.address || '';
+    this.setSelectValueWithFallback(desigEl, u.designation || this.formatRoleLabel(u.role));
+
+    const preview = document.getElementById('newUserPhotoPreview');
+    const img = document.getElementById('newUserPhotoImg');
+    const existingPhoto = u.profile_photo || u.photo_url;
+    if (preview && img && existingPhoto) {
+      img.src = existingPhoto;
+      preview.style.display = 'block';
+    } else if (preview) {
+      preview.style.display = 'none';
+    }
+
     const modal = document.getElementById('createUserModal');
     if (modal) modal.style.display = 'flex';
   },
@@ -1904,9 +2041,12 @@ const App = {
   closeCreateUserModal() {
     const modal = document.getElementById('createUserModal');
     if (modal) modal.style.display = 'none';
+    this.editingUserId = null;
+    this.newUserPhotoBase64 = null;
   },
 
   handleNewUserRoleChange() {
+    if (this.editingUserId) return; // Preserve saved designation & department while editing
     const role = (document.getElementById('newUserRole') || {}).value;
     const desigSelect = document.getElementById('newDesignation');
     const deptSelect = document.getElementById('newUserDept');
@@ -1954,26 +2094,39 @@ const App = {
     const email = document.getElementById('newEmail').value.trim();
     const address = document.getElementById('newAddress').value.trim();
 
+    if (this.editingUserId && password && password.length < 4) {
+      this.showToast('New password must be at least 4 characters.', 'error');
+      return;
+    }
+
     try {
-      await API.createAdminUser({
+      const payload = {
         role,
         fullName,
         username,
-        password,
         phone,
         designation,
         departmentId: deptId ? parseInt(deptId, 10) : null,
         email,
-        address,
-        photoUrl: this.newUserPhotoBase64 || null
-      });
+        address
+      };
 
-      this.showToast(`Account for ${fullName} (${this.formatRoleLabel(role)}) registered successfully!`, 'success');
+      if (this.editingUserId) {
+        if (password) payload.newPassword = password;
+        if (this.newUserPhotoBase64) payload.photoUrl = this.newUserPhotoBase64;
+        await API.updateAdminUser(this.editingUserId, payload);
+        this.showToast(`Profile for ${fullName} (${this.formatRoleLabel(role)}) updated successfully!`, 'success');
+      } else {
+        payload.password = password;
+        payload.photoUrl = this.newUserPhotoBase64 || null;
+        await API.createAdminUser(payload);
+        this.showToast(`Account for ${fullName} (${this.formatRoleLabel(role)}) registered successfully!`, 'success');
+      }
+
       this.closeCreateUserModal();
       document.getElementById('createUserForm').reset();
       const preview = document.getElementById('newUserPhotoPreview');
       if (preview) preview.style.display = 'none';
-      this.newUserPhotoBase64 = null;
       await this.loadAdminDashboard();
     } catch (err) {
       this.showToast(err.message, 'error');
@@ -2009,7 +2162,10 @@ const App = {
               <strong>Period ${log.period_number}</strong><br>
               <span style="font-size:11px; color:#64748B;">${log.duty_date || log.date}</span>
             </td>
-            <td><strong>${this.escapeHtml(log.staff_name)}</strong></td>
+            <td>
+              <strong>${this.escapeHtml(log.staff_name)}</strong>
+              ${log.staff_role ? `<div style="margin-top:2px;"><span class="role-tag" style="background:${this.getRoleTagColor(log.staff_role)}; font-size:9px;">${this.escapeHtml(this.formatRoleLabel(log.staff_role))}</span></div>` : ''}
+            </td>
             <td>${this.escapeHtml(log.department_name || '-')}</td>
             <td>${this.escapeHtml(log.class_name || '-')}</td>
             <td><strong>${this.escapeHtml(log.subject_name || '-')}</strong></td>
@@ -2383,6 +2539,7 @@ const App = {
     const modal = document.getElementById('profileModal');
     if (!modal) return;
 
+    this.toggleProfileEdit(false);
     this.renderProfileModalDetails(this.currentUser);
     modal.style.display = 'flex';
 
@@ -2394,12 +2551,143 @@ const App = {
         this.renderProfileModalDetails(this.currentUser);
         this.renderHeader();
       }
+      if (!this.departmentsCache || this.departmentsCache.length === 0) {
+        const dash = await API.getStaffDashboard().catch(() => ({}));
+        if (dash.departments) this.departmentsCache = dash.departments;
+      }
     } catch (e) {}
+  },
+
+  toggleProfileEdit(isEdit) {
+    const viewBody = document.getElementById('profileModalViewBody');
+    const editForm = document.getElementById('profileEditForm');
+    const editBtn = document.getElementById('profileEditToggleBtn');
+    const heading = document.getElementById('profileModalHeading');
+
+    if (heading) heading.textContent = isEdit ? '✏️ Edit My Profile' : '👤 My Profile';
+    if (viewBody) viewBody.style.display = isEdit ? 'none' : 'block';
+    if (editForm) editForm.style.display = isEdit ? 'block' : 'none';
+    if (editBtn) editBtn.style.display = isEdit ? 'none' : 'inline-flex';
+
+    if (isEdit && this.currentUser) {
+      const u = this.currentUser;
+      this.editProfilePhotoBase64 = null;
+      const photoInput = document.getElementById('editProfilePhotoInput');
+      if (photoInput) photoInput.value = '';
+
+      const deptSelect = document.getElementById('editProfileDept');
+      this.populateDeptSelectOptions(deptSelect, 'All Departments / Administration');
+      if (deptSelect) deptSelect.value = u.department_id ? String(u.department_id) : '';
+
+      const nameEl = document.getElementById('editProfileName');
+      const desigEl = document.getElementById('editProfileDesig');
+      const phoneEl = document.getElementById('editProfilePhone');
+      const emailEl = document.getElementById('editProfileEmail');
+      const addrEl = document.getElementById('editProfileAddress');
+
+      if (nameEl) nameEl.value = u.full_name || '';
+      this.setSelectValueWithFallback(desigEl, u.designation || this.formatRoleLabel(u.role));
+      if (phoneEl) phoneEl.value = u.phone || '';
+      if (emailEl) emailEl.value = u.email || '';
+      if (addrEl) addrEl.value = u.address || '';
+
+      const preview = document.getElementById('editProfilePhotoPreview');
+      const img = document.getElementById('editProfilePhotoImg');
+      const curPhoto = u.profile_photo || u.photo_url;
+      if (preview && img && curPhoto) {
+        img.src = curPhoto;
+        preview.style.display = 'flex';
+      } else if (preview) {
+        preview.style.display = 'none';
+      }
+    }
+  },
+
+  async handleEditProfilePhotoSelect(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    try {
+      const compressed = await this.compressImage(file, 480, 0.72);
+      this.editProfilePhotoBase64 = compressed;
+      const preview = document.getElementById('editProfilePhotoPreview');
+      const img = document.getElementById('editProfilePhotoImg');
+      if (img) img.src = compressed;
+      if (preview) preview.style.display = 'flex';
+    } catch (err) {
+      this.showToast('Failed to compress profile photo', 'error');
+    }
+  },
+
+  async handleSaveMyProfile(e) {
+    if (e && e.preventDefault) e.preventDefault();
+
+    const fullName = document.getElementById('editProfileName').value.trim();
+    const designation = document.getElementById('editProfileDesig').value;
+    const deptVal = document.getElementById('editProfileDept').value;
+    const phone = document.getElementById('editProfilePhone').value.trim();
+    const email = document.getElementById('editProfileEmail').value.trim();
+    const address = document.getElementById('editProfileAddress').value.trim();
+    const saveBtn = document.getElementById('saveMyProfileBtn');
+
+    if (!fullName) {
+      this.showToast('Full Name is required.', 'error');
+      return;
+    }
+
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving...';
+    }
+
+    try {
+      const payload = {
+        fullName,
+        designation,
+        departmentId: deptVal ? parseInt(deptVal, 10) : null,
+        phone,
+        email,
+        address
+      };
+      if (this.editProfilePhotoBase64) payload.photoUrl = this.editProfilePhotoBase64;
+
+      const res = await API.updateMyProfile(payload);
+      if (res && res.user) {
+        this.currentUser = { ...this.currentUser, ...res.user };
+        localStorage.setItem(API.USER_KEY, JSON.stringify(this.currentUser));
+      }
+
+      this.renderHeader();
+      this.renderProfileModalDetails(this.currentUser);
+      this.toggleProfileEdit(false);
+
+      if (this.isFacultyRole(this.currentUser?.role)) {
+        await this.loadStaffDashboard();
+      } else if (this.currentUser?.role === 'hod') {
+        await this.loadHodDashboard();
+      } else if (this.isOversightRole(this.currentUser?.role)) {
+        await this.loadAdminDashboard();
+      }
+      if (document.getElementById('moreSettingsView')?.style.display !== 'none') {
+        this.openMoreSettings();
+      }
+
+      this.showToast('Your profile has been updated successfully!', 'success');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = '💾 Save Changes';
+      }
+    }
   },
 
   closeProfileModal() {
     const modal = document.getElementById('profileModal');
     if (modal) modal.style.display = 'none';
+    this.toggleProfileEdit(false);
+    this.editProfilePhotoBase64 = null;
   },
 
   openChangePasswordModal() {

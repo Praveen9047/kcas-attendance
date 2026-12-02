@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.2.0">
+  <link rel="stylesheet" href="css/style.css?v=1.2.2">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -830,9 +830,23 @@
                   <h2 id="oversightUserName" style="font-size:17px; color:#B91C1C;">College Oversight</h2>
                   <span id="oversightRoleTag" class="role-tag" style="background:#B91C1C;">PRINCIPAL</span>
                 </div>
-                <p style="font-size:12px; color:#64748B; margin-top:2px;">View-Only College Oversight • Daily Attendance, Late Timing, Class Duties & Leave Status</p>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">College Oversight &amp; Teaching Portal • Daily Attendance, Biometric Check-In/Out &amp; Class Duties</p>
               </div>
-              <span class="status-badge status-present">VIEW-ONLY OVERSIGHT</span>
+              <span class="status-badge status-present">OVERSIGHT + TEACHING</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid #FECDD3;">
+              <div style="font-size:12px; color:#475569;">
+                <strong>My Check-In Status:</strong> <span id="oversightQuickStatusBadge" class="status-badge status-pending">Not Checked In</span>
+                <span id="oversightQuickCheckInTime" style="margin-left:6px; font-weight:700; color:#0F172A;"></span>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="oversightQuickCheckInBtn" class="btn btn-primary btn-sm" onclick="App.triggerStaffDailyCheckIn()">
+                  <span>📸 Check In</span>
+                </button>
+                <button id="oversightQuickCheckOutBtn" class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()" disabled>
+                  <span>📸 Check Out</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -878,6 +892,14 @@
               ⚡ Master Admin Quick Actions
             </h4>
             <div class="quick-actions-grid">
+              <div class="quick-action-btn" data-oversight-only="true" style="display:none;" onclick="App.adminQuickAction('myattendance')">
+                <span class="quick-action-icon">📸</span>
+                <span class="quick-action-label">My Check-In / Out</span>
+              </div>
+              <div class="quick-action-btn" data-oversight-only="true" style="display:none;" onclick="App.adminQuickAction('myduty')">
+                <span class="quick-action-icon">📝</span>
+                <span class="quick-action-label">Submit Class Duty</span>
+              </div>
               <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('users_staff')">
                 <span class="quick-action-icon">👨‍🏫</span>
                 <span class="quick-action-label">Manage Faculty</span>
@@ -967,6 +989,104 @@
           </div>
         </div>
 
+        <!-- OVERSIGHT SUB-TAB: PERSONAL BIOMETRIC CHECK-IN/OUT, CALENDAR & HISTORY (Principal / Vice Principal) -->
+        <div id="adminTabMyattendance" style="display:none;">
+          <div class="card" style="border: 2px solid #FECDD3;">
+            <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">
+                  🛡️ My Daily Biometric Attendance (Face + 100m Campus GPS)
+                </h3>
+                <span style="font-size:11px; color:#64748B; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM • After 10:10 AM marked Late Check-In</span>
+              </div>
+              <span id="oversightAttendanceStatusBadge" class="status-badge status-pending">Not Checked In</span>
+            </div>
+
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-bottom:14px;">
+              <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
+                <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Check-In Time</span>
+                <div id="oversightCheckInTime" style="font-size:15px; font-weight:800; color:#0F172A; margin-top:2px;">--:--</div>
+                <div id="oversightCheckInLateNote" style="font-size:10px; font-weight:700; color:#64748B; margin-top:2px;">Window: 09:50 AM – 10:10 AM</div>
+                <div id="oversightGpsStatusIn" style="font-size:10px; color:#059669; margin-top:2px;">GPS: Pending</div>
+              </div>
+
+              <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
+                <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Check-Out Time</span>
+                <div id="oversightCheckOutTime" style="font-size:15px; font-weight:800; color:#0F172A; margin-top:2px;">--:--</div>
+                <div id="oversightFaceStatusIn" style="font-size:10px; color:#059669; margin-top:2px;">Face: Pending</div>
+              </div>
+
+              <div style="background:#FAF9F9; border:1px solid #F1F5F9; border-radius:10px; padding:10px 14px;">
+                <span style="font-size:11px; color:#64748B; font-weight:700; text-transform:uppercase;">Campus Restriction</span>
+                <div style="font-size:13px; font-weight:700; color:#B91C1C; margin-top:2px;">100m Radius</div>
+                <div style="font-size:10px; color:#64748B; margin-top:2px;">Palayam Road Campus (PIN 621301)</div>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:10px;">
+              <button id="oversightCheckInBtn" class="btn btn-primary" style="flex:1;" onclick="App.triggerStaffDailyCheckIn()">
+                <span>📸 Biometric Check-In</span>
+              </button>
+              <button id="oversightCheckOutBtn" class="btn btn-outline" style="flex:1;" onclick="App.triggerStaffDailyCheckOut()" disabled>
+                <span>📸 Biometric Check-Out</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">📅 My Monthly Attendance Calendar</h3>
+            </div>
+            <div class="calendar-container">
+              <div class="calendar-header">
+                <button class="calendar-nav-btn" onclick="App.changeCalendarMonth(-1)">◀ Prev</button>
+                <span class="calendar-month-title" id="oversightCalendarMonthYear">December 2026</span>
+                <button class="calendar-nav-btn" onclick="App.changeCalendarMonth(1)">Next ▶</button>
+              </div>
+              <div class="calendar-grid">
+                <div class="calendar-day-header">Sun</div>
+                <div class="calendar-day-header">Mon</div>
+                <div class="calendar-day-header">Tue</div>
+                <div class="calendar-day-header">Wed</div>
+                <div class="calendar-day-header">Thu</div>
+                <div class="calendar-day-header">Fri</div>
+                <div class="calendar-day-header">Sat</div>
+              </div>
+              <div class="calendar-grid" id="oversightCalendarGrid" style="margin-top:6px;"></div>
+              <div class="calendar-legend">
+                <div class="legend-item"><span class="legend-color day-present"></span><span>Present</span></div>
+                <div class="legend-item"><span class="legend-color day-late"></span><span>Late</span></div>
+                <div class="legend-item"><span class="legend-color day-leave"></span><span>Leave</span></div>
+                <div class="legend-item"><span class="legend-color day-absent"></span><span>Absent</span></div>
+                <div class="legend-item"><span class="legend-color day-holiday"></span><span>Holiday</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">🗓️ My Recent Attendance History</h3>
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Check-in</th>
+                    <th>Check-out</th>
+                    <th>Hours</th>
+                    <th>Verification</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="oversightHistoryTableBody">
+                  <tr><td colspan="6" style="text-align:center;">Loading logs...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         <!-- ADMIN SUB-TAB 2: USER MANAGEMENT (STAFF & HODS) -->
         <div id="adminTabUsers" style="display:none;">
           <div class="card">
@@ -1009,6 +1129,117 @@
 
         <!-- ADMIN SUB-TAB 3: CLASS PERIOD DUTY LOGS -->
         <div id="adminTabPeriodLogs" style="display:none;">
+          <!-- Principal / Vice Principal Own Class Duty Submission (Hidden for Master Admin) -->
+          <div id="oversightDutySubmissionSection" style="display:none; margin-bottom:16px;">
+            <div class="card" style="border: 2px solid #FECDD3;">
+              <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px;">
+                <div>
+                  <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">
+                    📋 My Class Duty Submission (Periods 1 to 5)
+                  </h3>
+                  <p style="font-size:12px; color:#64748B; margin-top:2px;">
+                    College Hours: 10:00 AM – 03:00 PM (Break: 11:40 AM – 12:00 PM • Lunch: 12:50 PM – 01:30 PM). Submit classes taught by you today.
+                  </p>
+                </div>
+              </div>
+
+              <form id="oversightPeriodLogForm" onsubmit="App.handlePeriodLogSubmit(event, 'oversight')">
+                <div class="duty-log-form">
+                  <div class="form-group">
+                    <label class="form-label" for="oversightPeriodDeptSelect">Department Visited</label>
+                    <select id="oversightPeriodDeptSelect" class="form-select" required onchange="App.handlePeriodDeptChange('oversight')">
+                      <option value="">-- Select Department --</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label" for="oversightPeriodClassSelect">Class / Degree</label>
+                    <select id="oversightPeriodClassSelect" class="form-select" required>
+                      <option value="">-- Select Class --</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label" for="oversightPeriodNumberSelect">Period / Hour (1 to 5)</label>
+                    <select id="oversightPeriodNumberSelect" class="form-select" required onchange="App.handlePeriodNumberChange('oversight')">
+                      <option value="1">Period 1 (10:00 AM - 10:50 AM)</option>
+                      <option value="2">Period 2 (10:50 AM - 11:40 AM)</option>
+                      <option value="3">Period 3 (12:00 PM - 12:50 PM)</option>
+                      <option value="4">Period 4 (01:30 PM - 02:15 PM)</option>
+                      <option value="5">Period 5 (02:15 PM - 03:00 PM)</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label" for="oversightPeriodSubjectInput">Subject Taught</label>
+                    <input type="text" id="oversightPeriodSubjectInput" class="form-input" placeholder="e.g. Management Accounting" required>
+                  </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-top:12px;">
+                  <div class="form-group">
+                    <label class="form-label" for="oversightPeriodLessonTopic">Lesson / Topic Covered</label>
+                    <input type="text" id="oversightPeriodLessonTopic" class="form-input" placeholder="e.g. Ratio Analysis & Balance Sheet" required>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label" for="oversightPeriodTimeInput">Period Time Range (Optional)</label>
+                    <input type="text" id="oversightPeriodTimeInput" class="form-input" placeholder="Auto: 10:00 AM - 10:50 AM">
+                  </div>
+                </div>
+
+                <div class="form-group" style="margin-top:12px;">
+                  <label class="form-label" for="oversightPeriodLessonSummary">Lesson Activity Notes</label>
+                  <textarea id="oversightPeriodLessonSummary" class="form-textarea" rows="3" placeholder="Describe topics covered, problems solved, and student interaction..." required></textarea>
+                </div>
+
+                <div class="form-group" style="margin-top:12px; background:#FAF9F9; border:1px dashed #CBD5E1; border-radius:12px; padding:12px;">
+                  <label class="form-label" style="font-weight:700; color:#B91C1C;">
+                    📸 Blackboard / Classroom Photo Proof
+                  </label>
+                  <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <input type="file" id="oversightPeriodPhotoInput" accept="image/*" class="form-input" style="flex:1; min-width:200px;" onchange="App.handlePeriodPhotoSelect(event, 'oversight')">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="App.snapPeriodPhotoCamera('oversight')">
+                      <span>📷 Capture Camera</span>
+                    </button>
+                  </div>
+                  <div id="oversightPeriodPhotoPreviewBox" style="margin-top:10px; display:none;">
+                    <img id="oversightPeriodPhotoPreview" src="" alt="Blackboard Photo Preview" class="lesson-photo-preview" style="max-height:180px; display:block; border-radius:8px; border:2px solid #B91C1C;">
+                    <span style="font-size:11px; color:#059669; font-weight:700; margin-top:4px; display:block;">✓ Photo proof attached</span>
+                  </div>
+                </div>
+
+                <button type="submit" id="oversightPeriodSubmitBtn" class="btn btn-primary btn-lg" style="margin-top:14px; width:100%;">
+                  <span>🚀 Submit My Class Period Duty</span>
+                </button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title" style="color:#B91C1C; font-size:15px;">✅ My Submitted Class Duties Today</h3>
+              </div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Period</th>
+                      <th>Dept &amp; Class</th>
+                      <th>Subject</th>
+                      <th>Time</th>
+                      <th>Lesson Activity Notes</th>
+                      <th>Photo Proof</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="oversightMyLogsTableBody">
+                    <tr><td colspan="7" style="text-align:center; padding:16px; color:#64748B;">No class duties recorded by you today yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-header">
               <div>
@@ -1601,11 +1832,11 @@
     </div>
   </div>
 
-  <!-- Modal: Create User Account (Admin) -->
+  <!-- Modal: Create / Edit User Account (Admin) -->
   <div id="createUserModal" class="modal-overlay" style="display:none;">
-    <div class="modal-content" style="max-width:540px;">
+    <div class="modal-content" style="max-width:540px; max-height:90vh; overflow-y:auto;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">➕ Register College Account</h3>
+        <h3 id="createUserModalTitle" style="font-size:17px; color:#B91C1C; font-weight:800;">➕ Register College Account</h3>
         <button class="btn btn-light btn-sm" onclick="App.closeCreateUserModal()">✕</button>
       </div>
       <form id="createUserForm" onsubmit="App.handleCreateUser(event)">
@@ -1633,7 +1864,7 @@
 
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
           <div class="form-group">
-            <label class="form-label" for="newPassword">Login Password</label>
+            <label class="form-label" id="newPasswordLabel" for="newPassword">Login Password</label>
             <input type="password" id="newPassword" class="form-input" value="kcas123" required>
           </div>
 
@@ -1682,52 +1913,118 @@
           </div>
         </div>
 
-        <button type="submit" class="btn btn-primary btn-lg" style="margin-top:8px; width:100%;">
+        <button type="submit" id="createUserSubmitBtn" class="btn btn-primary btn-lg" style="margin-top:8px; width:100%;">
           <span>Register Account</span>
         </button>
       </form>
     </div>
   </div>
 
-  <!-- Modal: My Profile Details -->
+  <!-- Modal: My Profile Details & Self Edit -->
   <div id="profileModal" class="modal-overlay" style="display:none;">
-    <div class="modal-content" style="max-width:440px;">
+    <div class="modal-content" style="max-width:460px; max-height:90vh; overflow-y:auto;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">👤 My Profile</h3>
-        <button class="btn btn-light btn-sm" onclick="App.closeProfileModal()">✕</button>
-      </div>
-
-      <!-- Profile Photo & Identity Header -->
-      <div style="background:linear-gradient(135deg, #FFFFFF 55%, #FEF2F2 100%); border:1.5px solid #FECDD3; border-radius:14px; padding:16px; display:flex; align-items:center; gap:14px; margin-bottom:14px;">
-        <img id="profileModalPhoto" src="/icons/college-logo.png" onclick="App.openPhotoModal(this.src, document.getElementById('profileModalName').textContent || 'Profile Photo', document.getElementById('profileModalDesig').textContent || '')" style="width:68px; height:68px; border-radius:50%; object-fit:cover; border:2.5px solid #B91C1C; background:#fff; cursor:pointer; flex-shrink:0;" alt="Profile Photo">
-        <div style="flex:1; min-width:0;">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
-            <strong id="profileModalName" style="font-size:16px; color:#0F172A; line-height:1.25;">Faculty Member</strong>
-            <span class="role-tag" id="profileModalRoleTag">FACULTY</span>
-          </div>
-          <span id="profileModalDesig" style="font-size:12px; color:#475569; font-weight:600; display:block;">Assistant Professor</span>
-          <span id="profileModalStatus" style="display:inline-block; margin-top:5px; font-size:10px; font-weight:700; padding:2px 8px; border-radius:999px; background:#DCFCE7; color:#047857;">● Active Account</span>
+        <h3 id="profileModalHeading" style="font-size:17px; color:#B91C1C; font-weight:800;">👤 My Profile</h3>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" id="profileEditToggleBtn" class="btn btn-outline btn-sm" onclick="App.toggleProfileEdit(true)">✏️ Edit</button>
+          <button type="button" class="btn btn-light btn-sm" onclick="App.closeProfileModal()">✕</button>
         </div>
       </div>
 
-      <!-- Structured Profile Details -->
-      <div id="profileModalDetails" style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; margin-bottom:14px; font-size:12.5px; display:flex; flex-direction:column; gap:10px;">
-        <!-- Populated dynamically by App.renderProfileModalDetails() -->
-      </div>
-
-      <!-- Change Password Option Inside Profile -->
-      <div class="settings-item" onclick="App.openChangePasswordModal()" style="padding:12px 14px; margin-bottom:12px;">
-        <div class="settings-item-left" style="gap:12px;">
-          <div class="settings-icon-box" style="width:38px; height:38px; font-size:18px;">🔑</div>
-          <div>
-            <span class="settings-title" style="font-size:13.5px;">Change Login Password</span>
-            <span class="settings-desc">Update your account login password securely</span>
+      <!-- View Mode -->
+      <div id="profileModalViewBody">
+        <!-- Profile Photo & Identity Header -->
+        <div style="background:linear-gradient(135deg, #FFFFFF 55%, #FEF2F2 100%); border:1.5px solid #FECDD3; border-radius:14px; padding:16px; display:flex; align-items:center; gap:14px; margin-bottom:14px;">
+          <img id="profileModalPhoto" src="/icons/college-logo.png" onclick="App.openPhotoModal(this.src, document.getElementById('profileModalName').textContent || 'Profile Photo', document.getElementById('profileModalDesig').textContent || '')" style="width:68px; height:68px; border-radius:50%; object-fit:cover; border:2.5px solid #B91C1C; background:#fff; cursor:pointer; flex-shrink:0;" alt="Profile Photo">
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <strong id="profileModalName" style="font-size:16px; color:#0F172A; line-height:1.25;">Faculty Member</strong>
+              <span class="role-tag" id="profileModalRoleTag">FACULTY</span>
+            </div>
+            <span id="profileModalDesig" style="font-size:12px; color:#475569; font-weight:600; display:block;">Assistant Professor</span>
+            <span id="profileModalStatus" style="display:inline-block; margin-top:5px; font-size:10px; font-weight:700; padding:2px 8px; border-radius:999px; background:#DCFCE7; color:#047857;">● Active Account</span>
           </div>
         </div>
-        <span class="settings-arrow">➔</span>
+
+        <!-- Structured Profile Details -->
+        <div id="profileModalDetails" style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; margin-bottom:14px; font-size:12.5px; display:flex; flex-direction:column; gap:10px;">
+          <!-- Populated dynamically by App.renderProfileModalDetails() -->
+        </div>
+
+        <!-- Change Password Option Inside Profile -->
+        <div class="settings-item" onclick="App.openChangePasswordModal()" style="padding:12px 14px; margin-bottom:12px;">
+          <div class="settings-item-left" style="gap:12px;">
+            <div class="settings-icon-box" style="width:38px; height:38px; font-size:18px;">🔑</div>
+            <div>
+              <span class="settings-title" style="font-size:13.5px;">Change Login Password</span>
+              <span class="settings-desc">Update your account login password securely</span>
+            </div>
+          </div>
+          <span class="settings-arrow">➔</span>
+        </div>
+
+        <button type="button" class="btn btn-light" onclick="App.closeProfileModal()" style="width:100%;">Close</button>
       </div>
 
-      <button class="btn btn-light" onclick="App.closeProfileModal()" style="width:100%;">Close</button>
+      <!-- Self Edit Mode -->
+      <form id="profileEditForm" style="display:none;" onsubmit="App.handleSaveMyProfile(event)">
+        <div class="form-group">
+          <label class="form-label" for="editProfileName">Full Name</label>
+          <input type="text" id="editProfileName" class="form-input" placeholder="e.g. Dr. K. Ramesh" required>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="editProfileDesig">Designation</label>
+            <select id="editProfileDesig" class="form-select">
+              <option value="Assistant Professor">Assistant Professor</option>
+              <option value="Associate Professor">Associate Professor</option>
+              <option value="Head of Department (HOD)">Head of Department (HOD)</option>
+              <option value="Professor">Professor</option>
+              <option value="Principal">Principal</option>
+              <option value="Vice Principal">Vice Principal</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="editProfileDept">Department</label>
+            <select id="editProfileDept" class="form-select">
+              <option value="">All Departments / Administration</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="editProfilePhone">Mobile Number</label>
+            <input type="tel" id="editProfilePhone" class="form-input" placeholder="e.g. 9876543210">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="editProfileEmail">Email Address</label>
+            <input type="email" id="editProfileEmail" class="form-input" placeholder="faculty@kcas.edu.in">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="editProfileAddress">Address</label>
+          <textarea id="editProfileAddress" class="form-textarea" rows="2" placeholder="Door No, Street, Town, District"></textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="editProfilePhotoInput">Update Profile Photo (Optional)</label>
+          <input type="file" id="editProfilePhotoInput" accept="image/*" class="form-input" onchange="App.handleEditProfilePhotoSelect(event)">
+          <div id="editProfilePhotoPreview" style="margin-top:8px; display:none; align-items:center; gap:10px;">
+            <img id="editProfilePhotoImg" src="" alt="Preview" style="width:54px; height:54px; border-radius:50%; object-fit:cover; border:2px solid #B91C1C;">
+            <span style="font-size:11px; color:#059669; font-weight:700;">Profile photo ready</span>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:10px; margin-top:12px;">
+          <button type="button" class="btn btn-light" onclick="App.toggleProfileEdit(false)" style="flex:1;">Cancel</button>
+          <button type="submit" id="saveMyProfileBtn" class="btn btn-primary" style="flex:1.4;">💾 Save Changes</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1795,14 +2092,14 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.2.0 (Release Build 6)</div>
+        <div><strong>Current Version:</strong> 1.2.1 (Release Build 7)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> December 1, 2026</div>
-        <div><strong>Release Notes (v1.2.0):</strong>
+        <div><strong>Last Updated:</strong> December 2, 2026</div>
+        <div><strong>Release Notes (v1.2.1):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
             <li>5 Official Roles: Admin, Principal, Vice Principal, HOD, and Assistant Professor.</li>
-            <li>Daily Biometric Attendance (Face + 100m GPS) & Periods 1–5 Class Duty Submission for HOD & Assistant Professor.</li>
-            <li>Principal & Vice Principal View-Only College Oversight Dashboard.</li>
+            <li>Daily Biometric Attendance (Face + 100m GPS Check-In / Check-Out) & Periods 1–5 Class Duty Submission for Principal, Vice Principal, HOD & Assistant Professor.</li>
+            <li>Principal & Vice Principal College Oversight + Personal Teaching Portal.</li>
             <li>College Schedule: 10:00 AM – 03:00 PM (Periods 1–5) & 09:50–10:10 AM Check-In Window with Late Timing.</li>
             <li>Master Administrator-only Leave Approvals & dedicated Profile Details view.</li>
           </ul>
@@ -1926,8 +2223,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.0" defer></script>
-  <script src="js/api.js?v=1.2.0" defer></script>
-  <script src="js/app.js?v=1.2.0" defer></script>
+  <script src="js/charts.js?v=1.2.2" defer></script>
+  <script src="js/api.js?v=1.2.2" defer></script>
+  <script src="js/app.js?v=1.2.2" defer></script>
 </body>
 </html>

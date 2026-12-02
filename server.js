@@ -63,7 +63,8 @@ const PERIOD_SLOTS = {
 };
 
 const FACULTY_ROLES = ['staff', 'assistant_professor'];
-const TEACHING_ROLES = ['staff', 'assistant_professor', 'hod'];
+const TEACHING_ROLES = ['staff', 'assistant_professor', 'hod', 'principal', 'vice_principal'];
+const LEAVE_APPLICANT_ROLES = ['staff', 'assistant_professor', 'hod'];
 const OVERSIGHT_ROLES = ['admin', 'principal', 'vice_principal'];
 const OVERSIGHT_ALLOWED_ADMIN_ROUTES = new Set([
   '/api/admin/dashboard',
@@ -407,6 +408,62 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { success: true, user });
       }
 
+      // Update current user's own profile (Staff, HOD, Principal, Vice Principal)
+      if (pathname === '/api/auth/profile' && req.method === 'PUT') {
+        const auth = getAuthUser(req);
+        if (!auth) return sendError(res, 401, 'Unauthorized');
+
+        const existing = db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(auth.id);
+        if (!existing) return sendError(res, 404, 'User not found');
+
+        const body = await parseJsonBody(req);
+        const fullName = body.fullName !== undefined ? String(body.fullName).trim() : existing.full_name;
+        if (!fullName) {
+          return sendError(res, 400, 'Full Name is required');
+        }
+
+        const email = body.email !== undefined ? (String(body.email).trim() || null) : existing.email;
+        const phone = body.phone !== undefined ? (String(body.phone).trim() || null) : existing.phone;
+        const address = body.address !== undefined ? (String(body.address).trim() || null) : existing.address;
+        const designation = body.designation !== undefined ? (String(body.designation).trim() || existing.designation) : existing.designation;
+        const departmentId = body.departmentId !== undefined
+          ? (body.departmentId ? parseInt(body.departmentId, 10) : null)
+          : existing.department_id;
+        const photoUrl = body.photoUrl !== undefined ? (body.photoUrl || null) : null;
+
+        db.prepare(`
+          UPDATE users SET
+            full_name = ?,
+            email = ?,
+            phone = ?,
+            address = ?,
+            designation = ?,
+            department_id = ?,
+            photo_url = COALESCE(?, photo_url)
+          WHERE id = ?
+        `).run(fullName, email, phone, address, designation, departmentId, photoUrl, auth.id);
+
+        const updatedUser = db.prepare(`
+          SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.address, u.photo_url,
+                 u.photo_url as profile_photo,
+                 u.department_id, u.class_id, u.register_number, u.designation, u.is_active, u.created_at,
+                 d.name as department_name, d.code as department_code,
+                 c.name as class_name, c.semester, c.academic_year
+          FROM users u
+          LEFT JOIN departments d ON u.department_id = d.id
+          LEFT JOIN classes c ON u.class_id = c.id
+          WHERE u.id = ?
+        `).get(auth.id);
+
+        logAudit(auth.id, auth.username, 'UPDATE_PROFILE', 'users', auth.id, `Updated personal profile details (${fullName})`, clientIp);
+
+        return sendJson(res, 200, {
+          success: true,
+          message: 'Your profile has been updated successfully.',
+          user: updatedUser
+        });
+      }
+
       // Public Settings endpoint (for College info, branding, coordinates)
       if (pathname === '/api/public/info' && req.method === 'GET') {
         const settings = getSettings();
@@ -437,7 +494,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname.startsWith('/api/staff/')) {
         const auth = getAuthUser(req);
         if (!auth || (!TEACHING_ROLES.includes(auth.role) && auth.role !== 'admin')) {
-          return sendError(res, 403, 'Forbidden: Assistant Professor, Staff, or HOD role required');
+          return sendError(res, 403, 'Forbidden: Faculty, HOD, Principal, or Vice Principal role required');
         }
 
         // Staff Dashboard Overview
@@ -1404,7 +1461,7 @@ const server = http.createServer(async (req, res) => {
 
         // Apply for Leave (Assistant Professor / Staff or HOD)
         if (pathname === '/api/leaves/apply' && req.method === 'POST') {
-          if (!TEACHING_ROLES.includes(auth.role)) {
+          if (!LEAVE_APPLICANT_ROLES.includes(auth.role)) {
             return sendError(res, 403, 'Administrators, Principal, and Vice Principal oversee leave requests rather than applying here.');
           }
           const body = await parseJsonBody(req);
@@ -1871,8 +1928,21 @@ const server = http.createServer(async (req, res) => {
           `).all(today);
           const onLeave = onLeaveRows.length;
 
-          // Not checked in & absent
-          const notCheckedIn = Math.max(0, totalFaculty - presentToday - onLeave);
+          // Today's Check-ins across Faculty, HOD, Principal & Vice Principal
+          const rawStaffCheckIns = db.prepare(`
+            SELECT u.id, u.username, u.full_name, u.role, u.designation, d.name as department_name,
+                   sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
+                   sa.check_in_gps_verified, sa.check_in_face_verified
+            FROM users u
+            LEFT JOIN departments d ON u.department_id = d.id
+            LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
+            WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal') AND u.is_active = 1
+            ORDER BY sa.check_in_time DESC NULLS LAST
+          `).all(today);
+
+          // Not checked in & absent across all daily biometric teaching roles
+          const onLeaveIds = new Set(onLeaveRows.map(l => l.staff_id));
+          const notCheckedIn = rawStaffCheckIns.filter(c => !c.check_in_time && !onLeaveIds.has(c.id)).length;
           const absentToday = notCheckedIn;
 
           // Today's Duty Period logs submitted by all staff
@@ -1885,18 +1955,6 @@ const server = http.createServer(async (req, res) => {
             LEFT JOIN subjects sub ON s.subject_id = sub.id
             WHERE s.date = ?
             ORDER BY s.period_number ASC, s.id DESC
-          `).all(today);
-
-          // Staff & HOD Check-ins today
-          const rawStaffCheckIns = db.prepare(`
-            SELECT u.id, u.username, u.full_name, u.role, u.designation, d.name as department_name,
-                   sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
-                   sa.check_in_gps_verified, sa.check_in_face_verified
-            FROM users u
-            LEFT JOIN departments d ON u.department_id = d.id
-            LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
-            WHERE u.role IN ('staff', 'assistant_professor', 'hod') AND u.is_active = 1
-            ORDER BY sa.check_in_time DESC NULLS LAST
           `).all(today);
 
           const staffCheckIns = rawStaffCheckIns.map(c => ({
@@ -2135,23 +2193,56 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 201, { success: true, message: 'User created successfully', userId: newUserId });
         }
 
-        // Update User / Toggle Active Status
+        // Update User Profile / Role / Active Status
         if (pathname.match(/^\/api\/admin\/users\/(\d+)$/) && req.method === 'PUT') {
           const match = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
           const targetUserId = parseInt(match[1], 10);
           const body = await parseJsonBody(req);
-          const { fullName, email, phone, parentPhone, address, photoUrl, departmentId, classId, registerNumber, designation, isActive, newPassword } = body;
+          const {
+            username, role, fullName, email, phone, parentPhone, address,
+            photoUrl, departmentId, classId, registerNumber, designation, isActive, newPassword
+          } = body;
 
-          const user = db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(targetUserId);
+          const user = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
           if (!user) return sendError(res, 404, 'User not found');
+
+          let nextUsername = user.username;
+          if (username && username.trim() && username.trim().toLowerCase() !== user.username.toLowerCase()) {
+            const dupUser = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?) AND id != ?').get(username.trim(), targetUserId);
+            if (dupUser) return sendError(res, 409, `Username '${username.trim()}' is already taken`);
+            nextUsername = username.trim();
+          }
+
+          let nextRole = user.role;
+          if (role && role !== user.role) {
+            if (user.role === 'admin' || user.username.toUpperCase() === 'KRISHNACOLLEGEADMIN') {
+              return sendError(res, 400, 'Primary administrator role cannot be changed');
+            }
+            if (!['assistant_professor', 'staff', 'hod', 'principal', 'vice_principal'].includes(role)) {
+              return sendError(res, 400, 'Invalid account role selected');
+            }
+            nextRole = role;
+          }
+
+          const nextFullName = (fullName !== undefined && fullName !== null && String(fullName).trim())
+            ? String(fullName).trim()
+            : user.full_name;
+          const nextEmail = email !== undefined ? (email || null) : user.email;
+          const nextPhone = phone !== undefined ? (phone || null) : user.phone;
+          const nextDeptId = departmentId !== undefined ? (departmentId || null) : user.department_id;
+          const nextClassId = classId !== undefined ? (classId || null) : user.class_id;
+          const nextRegNo = registerNumber !== undefined ? (registerNumber || null) : user.register_number;
+          const nextDesig = designation !== undefined ? (designation || null) : user.designation;
 
           let updateQuery = `
             UPDATE users SET
-              full_name = COALESCE(?, full_name),
+              username = ?,
+              role = ?,
+              full_name = ?,
               email = ?,
               phone = ?,
               parent_phone = COALESCE(?, parent_phone),
-              address = COALESCE(?, address),
+              address = ?,
               photo_url = COALESCE(?, photo_url),
               department_id = ?,
               class_id = ?,
@@ -2160,16 +2251,18 @@ const server = http.createServer(async (req, res) => {
               is_active = COALESCE(?, is_active)
           `;
           const params = [
-            fullName,
-            email || null,
-            phone || null,
+            nextUsername,
+            nextRole,
+            nextFullName,
+            nextEmail,
+            nextPhone,
             parentPhone !== undefined ? parentPhone : null,
-            address !== undefined ? address : null,
-            photoUrl !== undefined ? photoUrl : null,
-            departmentId || null,
-            classId || null,
-            registerNumber || null,
-            designation || null,
+            address !== undefined ? (address || null) : user.address,
+            photoUrl !== undefined ? (photoUrl || null) : null,
+            nextDeptId,
+            nextClassId,
+            nextRegNo,
+            nextDesig,
             isActive !== undefined ? isActive : null
           ];
 
@@ -2184,9 +2277,16 @@ const server = http.createServer(async (req, res) => {
 
           db.prepare(updateQuery).run(...params);
 
-          logAudit(auth.id, auth.username, 'UPDATE_USER', 'users', targetUserId, `Updated user details for ${user.username}`, clientIp);
+          if (TEACHING_ROLES.includes(nextRole)) {
+            db.prepare(`
+              INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
+              VALUES (?, '2026-2027', 12, 10, 15, 6)
+            `).run(targetUserId);
+          }
 
-          return sendJson(res, 200, { success: true, message: 'User updated successfully' });
+          logAudit(auth.id, auth.username, 'UPDATE_USER', 'users', targetUserId, `Updated ${nextRole} profile details for ${nextUsername}`, clientIp);
+
+          return sendJson(res, 200, { success: true, message: 'User profile updated successfully' });
         }
 
         // Delete User (Staff / Student)
@@ -2490,7 +2590,7 @@ const server = http.createServer(async (req, res) => {
           let query = `
             SELECT s.id, s.session_uuid, s.date, s.date as duty_date, s.start_time, s.end_time, s.period_number,
                    s.lesson_topic, s.lesson_summary, s.lesson_photo, s.lesson_photo as photo_proof, s.created_at,
-                   u.id as staff_id, u.full_name as staff_name, u.username as staff_username, u.designation as staff_designation,
+                   u.id as staff_id, u.full_name as staff_name, u.username as staff_username, u.role as staff_role, u.designation as staff_designation,
                    d.name as department_name, d.code as department_code,
                    c.name as class_name,
                    sub.name as subject_name, sub.code as subject_code
@@ -2715,7 +2815,7 @@ const server = http.createServer(async (req, res) => {
                      'No' as "Face Verified"
               FROM users u
               LEFT JOIN departments d ON u.department_id = d.id
-              WHERE u.role IN ('staff', 'assistant_professor', 'hod') AND u.is_active = 1
+              WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal') AND u.is_active = 1
               ORDER BY u.full_name ASC
             `).all();
           }

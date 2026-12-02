@@ -76,6 +76,13 @@ const API = {
     return this.request('/api/auth/me');
   },
 
+  async updateMyProfile(data) {
+    return this.request('/api/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+
   logout() {
     this.clearAuth();
     window.location.reload();
