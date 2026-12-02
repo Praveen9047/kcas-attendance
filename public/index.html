@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.7">
+  <link rel="stylesheet" href="css/style.css?v=1.2.8">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -823,6 +823,18 @@
     <!-- ============================================================ -->
     <div id="adminDashboardView" style="display:none;">
 
+      <!-- Mobile Sub-Tab Bar for Principal / Vice Principal (matches HOD mobile tab strip) -->
+      <div id="oversightMobileTabsCard" class="card oversight-mobile-tabs-card" style="display:none; padding:12px 14px; margin-bottom:14px;">
+        <div class="oversight-mobile-tabs-grid">
+          <button class="tab-btn active" data-nav="overview" onclick="App.switchAdminTab('overview')">📊 Overview</button>
+          <button class="tab-btn" data-nav="myattendance" onclick="App.switchAdminTab('myattendance')">📸 My Check-In</button>
+          <button class="tab-btn" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">📋 Class Duties</button>
+          <button class="tab-btn" data-nav="leaves" onclick="App.switchAdminTab('leaves')">🏖️ Leave Status</button>
+          <button class="tab-btn" data-nav="reports" onclick="App.switchAdminTab('reports')">📈 Reports</button>
+          <button class="tab-btn" data-nav="academics" onclick="App.switchAdminTab('academics')">🏛️ Departments</button>
+        </div>
+      </div>
+
       <!-- Sub-tabs for Admin Controls -->
       <div id="adminSubViewsContainer">
         
@@ -1141,8 +1153,8 @@
             <div class="card" style="border: 2px solid #FECDD3;">
               <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px;">
                 <div>
-                  <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">
-                    📋 My Class Duty Submission (Periods 1 to 5)
+                  <h3 id="oversightDutyFormTitle" style="color:#B91C1C; font-size:16px; font-weight:800; line-height:1.35;">
+                    📋 Principal / Vice Principal Class Duty Submission (Periods 1 to 5)
                   </h3>
                   <p style="font-size:12px; color:#64748B; margin-top:2px;">
                     College Hours: 10:00 AM – 03:00 PM (Break: 11:40 AM – 12:00 PM • Lunch: 12:50 PM – 01:30 PM). Submit classes taught by you today.
@@ -2192,8 +2204,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.7" defer></script>
-  <script src="js/api.js?v=1.2.7" defer></script>
-  <script src="js/app.js?v=1.2.7" defer></script>
+  <script src="js/charts.js?v=1.2.8" defer></script>
+  <script src="js/api.js?v=1.2.8" defer></script>
+  <script src="js/app.js?v=1.2.8" defer></script>
 </body>
 </html>

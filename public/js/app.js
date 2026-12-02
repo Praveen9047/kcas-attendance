@@ -434,7 +434,7 @@ const App = {
   },
 
   setActiveNavTab(navKey) {
-    document.querySelectorAll('#roleTabs .tab-btn, #mobileBottomNav .mobile-nav-item').forEach(btn => {
+    document.querySelectorAll('#roleTabs .tab-btn, #oversightMobileTabsCard .tab-btn, #mobileBottomNav .mobile-nav-item').forEach(btn => {
       if (btn.dataset.nav === navKey) btn.classList.add('active');
       else btn.classList.remove('active');
     });
@@ -1693,6 +1693,9 @@ const App = {
 
       const oversightDutySec = document.getElementById('oversightDutySubmissionSection');
       if (oversightDutySec) oversightDutySec.style.display = isAdminOnly ? 'none' : 'block';
+      const oversightMobileTabs = document.getElementById('oversightMobileTabsCard');
+      if (oversightMobileTabs) oversightMobileTabs.style.display = isAdminOnly ? 'none' : 'block';
+      this.updateOversightDutyFormTitle();
 
       const leavesSubtitle = document.getElementById('adminLeavesSubtitle');
       if (leavesSubtitle) {
@@ -1791,6 +1794,18 @@ const App = {
     }
   },
 
+  updateOversightDutyFormTitle() {
+    const titleEl = document.getElementById('oversightDutyFormTitle');
+    if (!titleEl || !this.currentUser) return;
+    if (this.currentUser.role === 'principal') {
+      titleEl.textContent = '📋 Principal Class Duty Submission (Periods 1 to 5)';
+    } else if (this.currentUser.role === 'vice_principal') {
+      titleEl.textContent = '📋 Vice Principal Class Duty Submission (Periods 1 to 5)';
+    } else {
+      titleEl.textContent = '📋 My Class Duty Submission (Periods 1 to 5)';
+    }
+  },
+
   switchAdminTab(tab) {
     const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
     if (!isAdminOnly && ['users', 'settings', 'broadcast', 'audit'].includes(tab)) {
@@ -1805,17 +1820,38 @@ const App = {
     if (adminView) adminView.style.display = 'block';
     this.setActiveNavTab(tab);
 
-    const subViews = ['overview', 'myattendance', 'users', 'periodlogs', 'leaves', 'reports', 'academics', 'settings', 'broadcast', 'audit'];
-    subViews.forEach(t => {
-      const el = document.getElementById('adminTab' + t.charAt(0).toUpperCase() + t.slice(1));
+    const oversightMobileTabs = document.getElementById('oversightMobileTabsCard');
+    if (oversightMobileTabs) oversightMobileTabs.style.display = isAdminOnly ? 'none' : 'block';
+
+    // Explicit ID map prevents camelCase mismatches such as adminTabPeriodLogs vs adminTabPeriodlogs
+    const adminTabIds = {
+      overview: 'adminTabOverview',
+      myattendance: 'adminTabMyattendance',
+      users: 'adminTabUsers',
+      periodlogs: 'adminTabPeriodLogs',
+      leaves: 'adminTabLeaves',
+      reports: 'adminTabReports',
+      academics: 'adminTabAcademics',
+      settings: 'adminTabSettings',
+      broadcast: 'adminTabBroadcast',
+      audit: 'adminTabAudit'
+    };
+    Object.entries(adminTabIds).forEach(([t, elId]) => {
+      const el = document.getElementById(elId);
       if (el) el.style.display = (t === tab) ? 'block' : 'none';
     });
 
     if (tab === 'myattendance') {
       this.renderStaffCalendar().catch(() => {});
     } else if (tab === 'periodlogs') {
+      const oversightDutySec = document.getElementById('oversightDutySubmissionSection');
+      if (oversightDutySec) oversightDutySec.style.display = isAdminOnly ? 'none' : 'block';
+      if (!isAdminOnly) {
+        this.updateOversightDutyFormTitle();
+        this.populatePeriodDropdowns();
+        this.loadMyPeriodLogs();
+      }
       this.loadAdminPeriodLogs();
-      if (!isAdminOnly) this.loadMyPeriodLogs();
     } else if (tab === 'leaves') this.loadAdminLeaves();
     else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();

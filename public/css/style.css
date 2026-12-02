@@ -1619,3 +1619,21 @@ a:hover {
   }
 }
 
+/* Mobile Sub-Tabs Strip for Principal / Vice Principal */
+.oversight-mobile-tabs-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oversight-mobile-tabs-grid .tab-btn {
+  padding: 7px 11px;
+  font-size: 12.5px;
+}
+
+@media (min-width: 768px) {
+  .oversight-mobile-tabs-card {
+    display: none !important;
+  }
+}
+
