@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.2.5">
+  <link rel="stylesheet" href="css/style.css?v=1.2.6">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -1535,25 +1535,42 @@
     </div>
 
     <!-- ============================================================ -->
-    <!-- VIEW 5: MORE & SETTINGS SECTION (10 Structured Sections)      -->
+    <!-- VIEW 5: MORE & SETTINGS SECTION                              -->
     <!-- ============================================================ -->
-    <div id="moreSettingsView" style="display:none;">
-      
-      <!-- Profile Header Summary Card (Hidden for Admin) -->
-      <div id="settingsProfileSummaryCard" class="card" onclick="App.openProfileModal()" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%); margin-bottom:16px; cursor:pointer;">
-        <div style="display:flex; align-items:center; gap:16px;">
-          <img id="settingsProfilePhoto" src="/icons/college-logo.png" style="width:56px; height:56px; border-radius:50%; object-fit:cover; border:2px solid #B91C1C; background:#fff;" alt="Profile Photo">
-          <div style="flex:1;">
-            <strong id="settingsProfileName" style="font-size:16px; color:#0F172A; display:block;">Faculty Member</strong>
-            <span id="settingsProfileDesig" style="font-size:12px; color:#64748B;">Assistant Professor</span>
-            <span id="settingsProfileDept" style="font-size:11px; color:#B91C1C; font-weight:700; display:block;">Department of Computer Science</span>
+    <div id="moreSettingsView" class="more-view-shell" style="display:none;">
+      <div>
+        <!-- Institutional Admin Header Card (Shown cleanly for Admin) -->
+        <div id="settingsAdminHeaderCard" class="card" style="display:none; background: linear-gradient(135deg, #FFFFFF 55%, #FEF2F2 100%); margin-bottom:14px; border:1.5px solid #FECDD3;">
+          <div style="display:flex; align-items:center; gap:14px;">
+            <img src="/icons/college-logo.png" style="width:54px; height:54px; border-radius:50%; object-fit:cover; border:2px solid #B91C1C; background:#fff; flex-shrink:0;" alt="KCAS Emblem">
+            <div style="flex:1; min-width:0;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:15.5px; color:#0F172A;">Master Administrator</strong>
+                <span class="role-tag" style="background:#B91C1C;">ADMIN</span>
+              </div>
+              <span style="font-size:12px; color:#475569; font-weight:600; display:block; margin-top:2px;">Krishna College of Arts &amp; Science</span>
+              <span style="font-size:11px; color:#B91C1C; font-weight:700; display:block; margin-top:1px;">14 Departments • Cloud Sync &amp; College Controls</span>
+            </div>
           </div>
-          <span class="settings-arrow">➔</span>
         </div>
-      </div>
 
-      <!-- Structured Settings Options -->
-      <div class="settings-container" id="settingsItemsContainer">
+        <!-- Profile Header Summary Card (Shown for Staff, HOD, Principal, VP) -->
+        <div id="settingsProfileSummaryCard" class="card" onclick="App.openProfileModal()" style="background: linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%); margin-bottom:14px; cursor:pointer;">
+          <div style="display:flex; align-items:center; gap:14px;">
+            <img id="settingsProfilePhoto" src="/icons/college-logo.png" style="width:56px; height:56px; border-radius:50%; object-fit:cover; border:2px solid #B91C1C; background:#fff; flex-shrink:0;" alt="Profile Photo">
+            <div style="flex:1; min-width:0;">
+              <strong id="settingsProfileName" style="font-size:16px; color:#0F172A; display:block;">Faculty Member</strong>
+              <span id="settingsProfileDesig" style="font-size:12px; color:#64748B;">Assistant Professor</span>
+              <span id="settingsProfileDept" style="font-size:11px; color:#B91C1C; font-weight:700; display:block;">Department of Computer Science</span>
+            </div>
+            <span class="settings-arrow">➔</span>
+          </div>
+        </div>
+
+        <div class="settings-section-label">Account &amp; Institutional Information</div>
+
+        <!-- Structured Settings Options -->
+        <div class="settings-container" id="settingsItemsContainer">
         
         <!-- 1. My Profile (Hidden for Admin) -->
         <div id="settingsProfileMenuItem" class="settings-item" onclick="App.openProfileModal()">
@@ -1597,7 +1614,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">4. App Information</span>
-              <span class="settings-desc">Version 1.2.5 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.2.6 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -1627,6 +1644,21 @@
           <span class="settings-arrow" style="color:#DC2626;">➔</span>
         </div>
 
+        </div>
+      </div>
+
+      <!-- Official Institutional Footer Anchor (Balances mobile screen cleanly) -->
+      <div class="more-footer-card">
+        <div style="font-size:13px; font-weight:800; color:#B91C1C;">Krishna College of Arts and Science (KCAS)</div>
+        <div style="font-size:11.5px; color:#475569; margin-top:2px;">Palayam Road, Karur, Tamil Nadu • PIN 621301</div>
+        <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; margin-top:8px; font-size:11px; font-weight:600; color:#0F172A;">
+          <span>📞 +91 9360158749</span>
+          <span>•</span>
+          <span>🌐 karurkrishnacollege.ac.in</span>
+        </div>
+        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.6
+        </div>
       </div>
 
     </div>
@@ -2154,8 +2186,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.5" defer></script>
-  <script src="js/api.js?v=1.2.5" defer></script>
-  <script src="js/app.js?v=1.2.5" defer></script>
+  <script src="js/charts.js?v=1.2.6" defer></script>
+  <script src="js/api.js?v=1.2.6" defer></script>
+  <script src="js/app.js?v=1.2.6" defer></script>
 </body>
 </html>

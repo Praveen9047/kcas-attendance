@@ -2442,12 +2442,14 @@ const App = {
   openMoreSettings() {
     this.hideAllViews();
     const moreView = document.getElementById('moreSettingsView');
-    if (moreView) moreView.style.display = 'block';
+    if (moreView) moreView.style.display = 'flex';
     this.setActiveNavTab('more');
 
     const isAdmin = this.currentUser && this.currentUser.role === 'admin';
+    const adminHeaderCard = document.getElementById('settingsAdminHeaderCard');
     const profileCard = document.getElementById('settingsProfileSummaryCard');
     const profileMenu = document.getElementById('settingsProfileMenuItem');
+    if (adminHeaderCard) adminHeaderCard.style.display = isAdmin ? 'block' : 'none';
     if (profileCard) profileCard.style.display = isAdmin ? 'none' : 'block';
     if (profileMenu) profileMenu.style.display = isAdmin ? 'none' : 'flex';
 

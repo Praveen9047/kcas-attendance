@@ -1338,10 +1338,28 @@ a:hover {
 }
 
 /* Settings / More Section */
+.more-view-shell {
+  min-height: calc(100dvh - 188px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+}
+
+.settings-section-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #64748B;
+  margin: 2px 4px 6px 4px;
+}
+
 .settings-container {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .settings-item {
@@ -1350,11 +1368,11 @@ a:hover {
   justify-content: space-between;
   background: #FFFFFF;
   border: 1.5px solid #FECDD3;
-  border-radius: 12px;
-  padding: 14px 16px;
+  border-radius: 14px;
+  padding: 13px 15px;
   cursor: pointer;
   transition: all 0.2s ease;
-  box-shadow: 0 2px 4px rgba(185, 28, 28, 0.03);
+  box-shadow: 0 3px 8px rgba(185, 28, 28, 0.04);
 }
 
 .settings-item:hover {
@@ -1370,9 +1388,9 @@ a:hover {
 }
 
 .settings-icon-box {
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   background: #FEF2F2;
   color: #B91C1C;
   display: flex;
@@ -1380,6 +1398,17 @@ a:hover {
   justify-content: center;
   font-size: 20px;
   border: 1px solid #FECDD3;
+  flex-shrink: 0;
+}
+
+.more-footer-card {
+  margin-top: auto;
+  background: linear-gradient(135deg, #FFFFFF 45%, #FEF2F2 100%);
+  border: 1.5px solid #FECDD3;
+  border-radius: 14px;
+  padding: 14px 16px;
+  text-align: center;
+  box-shadow: 0 3px 8px rgba(185, 28, 28, 0.04);
 }
 
 .settings-title {
