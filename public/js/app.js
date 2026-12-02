@@ -315,6 +315,17 @@ const App = {
     alert('Password Reset Notice:\n\nFor security reasons, password resets must be authorized by the KCAS Master Admin or IT Cell.\n\nPlease contact:\n- Support Phone: +91 9360158749\n- Email: info@karurkrishnacollege.ac.in / kcasprogram@gmail.com');
   },
 
+  togglePasswordVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+    if (btn) {
+      btn.innerHTML = isHidden ? '<span>🙈 Hide</span>' : '<span>👁️ Show</span>';
+      btn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+    }
+  },
+
   // -------------------------------------------------------------
   // Authentication & Session
   // -------------------------------------------------------------

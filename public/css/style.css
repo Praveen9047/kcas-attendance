@@ -1,5 +1,6 @@
 /* style.css - Light Red and White Theme for KCAS Attendance System */
 :root {
+  color-scheme: light;
   --primary-red: #B91C1C;       /* Deep Crimson */
   --primary-hover: #991B1B;     /* Dark Cardinal */
   --accent-red: #DC2626;        /* Vibrant Red */
@@ -307,13 +308,60 @@ a:hover {
   width: 100%;
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid #CBD5E1;
-  font-size: 14px;
-  background-color: #FFFFFF;
-  color: var(--text-main);
+  border: 1.5px solid #CBD5E1;
+  font-size: 15px;
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+  -webkit-text-fill-color: #0F172A !important;
+  caret-color: #B91C1C;
+  opacity: 1;
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
-  min-height: 42px;
+  min-height: 44px;
+}
+
+.form-input::placeholder, .form-textarea::placeholder {
+  color: #64748B;
+  -webkit-text-fill-color: #64748B;
+  opacity: 1;
+}
+
+.form-input:-webkit-autofill,
+.form-input:-webkit-autofill:hover,
+.form-input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #FFFFFF inset !important;
+  -webkit-text-fill-color: #0F172A !important;
+  caret-color: #B91C1C;
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-field {
+  padding-right: 84px !important;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FECDD3;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.password-toggle-btn:hover {
+  background: #FEE2E2;
 }
 
 .form-input:focus, .form-select:focus, .form-textarea:focus {
@@ -1558,6 +1606,16 @@ a:hover {
   .main-wrapper {
     margin: 10px auto;
     padding: 0 12px;
+  }
+
+  .login-page-container {
+    align-items: flex-start;
+    min-height: auto;
+    padding: 14px 4px 120px 4px;
+  }
+
+  .login-card {
+    padding: 22px 18px;
   }
 }
 
