@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/style.css?v=1.2.2">
+  <link rel="stylesheet" href="css/style.css?v=1.2.3">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -1098,6 +1098,7 @@
               <div style="display:flex; gap:8px;">
                 <button class="btn btn-primary btn-sm" onclick="App.openCreateUserModal()">➕ Add Account</button>
                 <button class="btn btn-outline btn-sm" onclick="App.openCsvImportModal()">📥 Bulk CSV</button>
+                <button class="btn btn-outline btn-sm" onclick="App.switchAdminTab('settings')">☁️ Cloud Backup</button>
               </div>
             </div>
 
@@ -1430,6 +1431,41 @@
                 <span>Save Geofence Settings</span>
               </button>
             </form>
+          </div>
+
+          <!-- Cloud Auto-Sync & Full Database Backup / Restore Card -->
+          <div class="card" style="margin-top:16px; border:1.5px solid #FECDD3;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C; font-weight:800;">☁️ Free Auto Cloud Sync &amp; Database Backup</h3>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">Protects all Principal, VP, HOD, Faculty, Check-In &amp; Duty records from Render restarts.</p>
+              </div>
+              <span id="cloudSyncStatusBadge" class="status-badge status-pending">Checking...</span>
+            </div>
+
+            <div id="cloudSyncDetailsBox" style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; font-size:12.5px; margin-bottom:14px;">
+              Loading backup summary...
+            </div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="App.downloadDatabaseBackup()">
+                <span>⬇️ Download Full Backup (.json)</span>
+              </button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('restoreBackupFileInput').click()">
+                <span>⬆️ Restore Backup (.json)</span>
+              </button>
+              <button type="button" id="forceCloudSyncBtn" class="btn btn-outline btn-sm" onclick="App.triggerManualCloudSync()">
+                <span>☁️ Sync to Cloud Now</span>
+              </button>
+              <input type="file" id="restoreBackupFileInput" accept=".json,application/json" style="display:none;" onchange="App.handleRestoreBackupFile(event)">
+            </div>
+
+            <div id="cloudSyncSetupHelp" style="display:none; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:12px 14px; font-size:12px; color:#78350F; line-height:1.55;">
+              <strong style="display:block; margin-bottom:4px; color:#B45309;">One-Time Free Setup (Prevents Render Free Data Loss Permanently):</strong>
+              1. Go to <strong>GitHub → Settings → Developer settings → Personal access tokens</strong> → create a token with <code>gist</code> scope.<br>
+              2. Open <strong>Render Dashboard → kcas-attendance → Environment</strong> → add Key: <code>GITHUB_SYNC_TOKEN</code> with your token.<br>
+              3. After Render saves &amp; restarts, every user/attendance/duty change auto-saves to a Secret GitHub Gist and auto-restores on boot!
+            </div>
           </div>
         </div>
 
@@ -2223,8 +2259,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.2" defer></script>
-  <script src="js/api.js?v=1.2.2" defer></script>
-  <script src="js/app.js?v=1.2.2" defer></script>
+  <script src="js/charts.js?v=1.2.3" defer></script>
+  <script src="js/api.js?v=1.2.3" defer></script>
+  <script src="js/app.js?v=1.2.3" defer></script>
 </body>
 </html>

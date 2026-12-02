@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const DB_PATH = path.join(__dirname, 'data', 'kcas_attendance.db');
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'kcas_attendance.db');
 
 // Ensure data folder exists
 const dataDir = path.dirname(DB_PATH);

@@ -410,6 +410,24 @@ const API = {
     const token = this.getToken();
     const query = new URLSearchParams({ format, ...filters }).toString();
     return `/api/admin/reports/export?${query}`;
+  },
+
+  async getBackupStatus() {
+    return this.request('/api/admin/backup/status');
+  },
+
+  async restoreBackup(snapshot) {
+    return this.request('/api/admin/backup/restore', {
+      method: 'POST',
+      body: JSON.stringify({ snapshot })
+    });
+  },
+
+  async triggerCloudSync() {
+    return this.request('/api/admin/backup/cloud-sync', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
   }
 };
 

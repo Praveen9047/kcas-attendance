@@ -5,6 +5,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { db, hashPassword, verifyPassword, logAudit } = require('./db.js');
+const { createCloudSyncManager } = require('./cloudSync.js');
+const cloudSync = createCloudSyncManager({ db });
 
 // Pre-flight safeguard: Ensure photo_url and required columns exist
 try {
@@ -174,12 +176,12 @@ function getSettings() {
 }
 
 // Parse request body
-function parseJsonBody(req) {
+function parseJsonBody(req, maxBytes = 5 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let body = '';
     req.on('data', chunk => {
       body += chunk;
-      if (body.length > 5 * 1024 * 1024) { // 5MB limit
+      if (body.length > maxBytes) {
         reject(new Error('Request body too large'));
       }
     });
@@ -310,6 +312,16 @@ const server = http.createServer(async (req, res) => {
     // API ROUTES
     // -------------------------------------------------------------
     if (pathname.startsWith('/api/')) {
+      // Automatically sync database to Secret GitHub Cloud Backup after any successful mutation
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS' &&
+          pathname !== '/api/auth/login' && pathname !== '/api/notifications/read' &&
+          !pathname.startsWith('/api/admin/backup/')) {
+        res.on('finish', () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            cloudSync.scheduleCloudPush(`${req.method} ${pathname}`);
+          }
+        });
+      }
 
       // Fast Health Check / Warm-up Endpoint
       if (pathname === '/api/health' && req.method === 'GET') {
@@ -2870,6 +2882,53 @@ const server = http.createServer(async (req, res) => {
           const logs = db.prepare(query).all(...params);
           return sendJson(res, 200, { success: true, logs });
         }
+
+        // Database Backup & Cloud Auto-Sync Management (Master Admin Only)
+        if (pathname === '/api/admin/backup/status' && req.method === 'GET') {
+          return sendJson(res, 200, { success: true, ...cloudSync.getStatus() });
+        }
+
+        if (pathname === '/api/admin/backup/export' && req.method === 'GET') {
+          const snapshot = cloudSync.createBackupSnapshot();
+          const fileJson = JSON.stringify(snapshot, null, 2);
+          const dateTag = getIstDate();
+          logAudit(auth.id, auth.username, 'EXPORT_DB_BACKUP', 'backup', snapshot.summary.users, `Downloaded full KCAS database backup (${snapshot.summary.users} users)`, clientIp);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="kcas_attendance_backup_${dateTag}.json"`
+          });
+          return res.end(fileJson);
+        }
+
+        if (pathname === '/api/admin/backup/restore' && req.method === 'POST') {
+          const body = await parseJsonBody(req, 35 * 1024 * 1024);
+          const snapshot = body && body.snapshot ? body.snapshot : body;
+          const summary = cloudSync.restoreBackupSnapshot(snapshot);
+          logAudit(auth.id, auth.username, 'RESTORE_DB_BACKUP', 'backup', summary.users, `Restored database backup (${summary.users} users, ${summary.staffAttendance} attendance, ${summary.dutyLogs} duties)`, clientIp);
+          const cloudRes = await cloudSync.pushCloudBackup({ force: true, reason: 'manual_restore' });
+          return sendJson(res, 200, {
+            success: true,
+            message: `Database restored successfully (${summary.users} users, ${summary.staffAttendance} attendance records, ${summary.dutyLogs} class duties).`,
+            summary,
+            cloud: cloudRes
+          });
+        }
+
+        if (pathname === '/api/admin/backup/cloud-sync' && req.method === 'POST') {
+          const syncRes = await cloudSync.pushCloudBackup({ force: true, reason: 'manual_admin_sync' });
+          if (!syncRes.synced && syncRes.error) {
+            return sendError(res, 502, syncRes.error);
+          }
+          if (!syncRes.synced && !cloudSync.getStatus().configured) {
+            return sendError(res, 400, 'GITHUB_SYNC_TOKEN is not configured in Render Environment Variables yet.');
+          }
+          return sendJson(res, 200, {
+            success: true,
+            ...syncRes,
+            status: cloudSync.getStatus(),
+            message: `Database synced to Secret GitHub Cloud Backup (Gist ID: ${syncRes.gistId}).`
+          });
+        }
       }
 
       // If no API endpoint matched
@@ -2964,12 +3023,22 @@ function serveFile(filePath, res, stats = null) {
   });
 }
 
-// Start server
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`================================================================`);
-  console.log(` Krishna College of Arts and Science (KCAS) Attendance System`);
-  console.log(` Palayam Road, Karur, Tamil Nadu 621301`);
-  console.log(` Running on: http://localhost:${PORT}`);
-  console.log(` Network IP: http://0.0.0.0:${PORT}`);
-  console.log(`================================================================`);
+// Graceful shutdown flush & cloud restore before binding HTTP port
+async function startServer() {
+  await cloudSync.bootstrapCloudSync();
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`================================================================`);
+    console.log(` Krishna College of Arts and Science (KCAS) Attendance System`);
+    console.log(` Palayam Road, Karur, Tamil Nadu 621301`);
+    console.log(` Running on: http://localhost:${PORT}`);
+    console.log(` Network IP: http://0.0.0.0:${PORT}`);
+    console.log(`================================================================`);
+  });
+}
+
+process.on('SIGTERM', async () => {
+  try { await cloudSync.pushCloudBackup({ reason: 'sigterm_shutdown' }); } catch {}
+  process.exit(0);
 });
+
+startServer();

@@ -1788,6 +1788,7 @@ const App = {
     else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();
     else if (tab === 'reports') this.renderAnalyticsCanvas();
+    else if (tab === 'settings') this.loadCloudBackupStatus();
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
@@ -3050,6 +3051,109 @@ const App = {
       this.showToast('Institution settings and campus geofence updated.', 'success');
     } catch (err) {
       this.showToast(err.message, 'error');
+    }
+  },
+
+  async loadCloudBackupStatus() {
+    const badge = document.getElementById('cloudSyncStatusBadge');
+    const box = document.getElementById('cloudSyncDetailsBox');
+    const setupHelp = document.getElementById('cloudSyncSetupHelp');
+    const syncBtn = document.getElementById('forceCloudSyncBtn');
+    if (!box) return;
+
+    try {
+      const s = await API.getBackupStatus();
+      const configured = Boolean(s.configured);
+      if (badge) {
+        badge.className = `status-badge ${configured ? 'status-present' : 'status-late'}`;
+        badge.textContent = configured ? '☁️ AUTO CLOUD SYNC ACTIVE' : '⚠️ LOCAL ONLY MODE';
+      }
+      if (setupHelp) setupHelp.style.display = configured ? 'none' : 'block';
+      if (syncBtn) syncBtn.style.display = configured ? 'inline-flex' : 'none';
+
+      const sum = s.localSummary || {};
+      box.innerHTML = `
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px;">
+          <div><strong>Accounts Saved:</strong> ${sum.users ?? 0}</div>
+          <div><strong>Attendance Logs:</strong> ${sum.staffAttendance ?? 0}</div>
+          <div><strong>Class Duties:</strong> ${sum.dutyLogs ?? 0}</div>
+          <div><strong>Leave Requests:</strong> ${sum.leaves ?? 0}</div>
+        </div>
+        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #CBD5E1; font-size:11.5px; color:#475569;">
+          <div><strong>Cloud Gist ID:</strong> ${this.escapeHtml(s.gistId || (configured ? 'Will be created on first sync' : 'Not configured'))}</div>
+          <div><strong>Last Cloud Synced:</strong> ${this.escapeHtml(s.lastSyncAt || 'Not synced in this session yet')}</div>
+          ${s.lastRestoreAt ? `<div><strong>Last Auto-Restore:</strong> ${this.escapeHtml(s.lastRestoreAt)}</div>` : ''}
+          ${s.lastError ? `<div style="color:#DC2626; margin-top:2px;"><strong>Sync Note:</strong> ${this.escapeHtml(s.lastError)}</div>` : ''}
+        </div>
+      `;
+    } catch (err) {
+      if (badge) {
+        badge.className = 'status-badge status-absent';
+        badge.textContent = 'STATUS ERROR';
+      }
+      box.textContent = err.message;
+    }
+  },
+
+  async downloadDatabaseBackup() {
+    try {
+      const res = await fetch('/api/admin/backup/export', {
+        headers: { Authorization: `Bearer ${API.getToken()}` }
+      });
+      if (!res.ok) throw new Error('Failed to download database backup');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+      a.href = url;
+      a.download = `kcas_attendance_backup_${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.showToast('Full database backup (.json) downloaded!', 'success');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  handleRestoreBackupFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = '';
+
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      try {
+        const snapshot = JSON.parse(evt.target.result);
+        if (!snapshot || snapshot.format !== 'kcas-backup-v1' || !snapshot.tables?.users) {
+          throw new Error('Invalid KCAS backup JSON file.');
+        }
+        const count = snapshot.tables.users.length;
+        if (!confirm(`Restore full database from this backup (${count} accounts)? Current records will be replaced.`)) {
+          return;
+        }
+        const res = await API.restoreBackup(snapshot);
+        this.showToast(res.message || 'Database restored successfully!', 'success');
+        await Promise.all([this.loadAdminDashboard(), this.loadCloudBackupStatus()]);
+      } catch (err) {
+        this.showToast('Restore failed: ' + err.message, 'error');
+      }
+    };
+    reader.readAsText(file);
+  },
+
+  async triggerManualCloudSync() {
+    const btn = document.getElementById('forceCloudSyncBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.triggerCloudSync();
+      this.showToast(res.message || 'Database synced to Secret GitHub Cloud Backup!', 'success');
+      await this.loadCloudBackupStatus();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 };
