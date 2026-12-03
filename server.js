@@ -1022,6 +1022,43 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
+        // Staff / HOD / Principal / VP Reset Today's Check-In (allows fresh Biometric Check-In at current time)
+        if (pathname === '/api/staff/reset-check-in' && req.method === 'POST') {
+          const today = getIstDate();
+          const existing = db.prepare('SELECT * FROM staff_attendance WHERE staff_id = ? AND date = ?').get(auth.id, today);
+          if (!existing || !existing.check_in_time) {
+            return sendError(res, 400, 'No Check-In record found for today to reset.');
+          }
+
+          db.prepare('DELETE FROM staff_attendance WHERE id = ?').run(existing.id);
+
+          try {
+            db.prepare(`
+              INSERT INTO notifications (user_id, target_role, title, message, type)
+              VALUES (?, ?, 'Today Check-In Reset', ?, 'attendance')
+            `).run(
+              auth.id,
+              auth.role || 'staff',
+              `Today's Check-In (${formatTime12Hr(existing.check_in_time)}) was reset. Please mark a fresh Check-In.`
+            );
+          } catch (e) {}
+
+          logAudit(
+            auth.id,
+            auth.username,
+            'STAFF_RESET_CHECK_IN',
+            'staff_attendance',
+            auth.id,
+            `${(auth.role || 'staff').toUpperCase()} reset today's Check-In (${formatTime12Hr(existing.check_in_time)}) for fresh Check-In`,
+            clientIp
+          );
+
+          return sendJson(res, 200, {
+            success: true,
+            message: "Today's Check-In reset! You can now mark a fresh Check-In."
+          });
+        }
+
         // Staff Monthly Attendance History
         if (pathname === '/api/staff/attendance-history' && req.method === 'GET') {
           const month = parsedUrl.searchParams.get('month') || new Date().toISOString().substring(0, 7);

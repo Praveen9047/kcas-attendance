@@ -165,6 +165,13 @@ const API = {
     });
   },
 
+  async staffResetCheckIn() {
+    return this.request('/api/staff/reset-check-in', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+  },
+
   async getStaffHistory(month) {
     return this.request(`/api/staff/attendance-history${month ? '?month=' + month : ''}`);
   },

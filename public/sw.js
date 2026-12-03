@@ -1,12 +1,12 @@
 // sw.js - High-Speed Service Worker for KCAS Attendance PWA
-const CACHE_NAME = 'kcas-attendance-v1.2.10';
+const CACHE_NAME = 'kcas-attendance-v1.2.11';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/css/style.css?v=1.2.10',
-  '/js/charts.js?v=1.2.10',
-  '/js/api.js?v=1.2.10',
-  '/js/app.js?v=1.2.10',
+  '/css/style.css?v=1.2.11',
+  '/js/charts.js?v=1.2.11',
+  '/js/api.js?v=1.2.11',
+  '/js/app.js?v=1.2.11',
   '/manifest.json',
   '/icons/college-logo.png',
   '/icons/icon.svg'

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.10">
+  <link rel="stylesheet" href="css/style.css?v=1.2.11">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -179,12 +179,15 @@
           </div>
         </div>
 
-        <div style="display:flex; gap:10px;">
-          <button id="staffCheckInBtn" class="btn btn-primary" style="flex:1;" onclick="App.triggerStaffDailyCheckIn()">
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="staffCheckInBtn" class="btn btn-primary" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckIn()">
             <span>📸 Biometric Check-In</span>
           </button>
-          <button id="staffCheckOutBtn" class="btn btn-outline" style="flex:1;" onclick="App.triggerStaffDailyCheckOut()" disabled>
+          <button id="staffCheckOutBtn" class="btn btn-outline" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckOut()" disabled>
             <span>📸 Biometric Check-Out</span>
+          </button>
+          <button id="staffResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
+            <span>🔄 Reset Check-In</span>
           </button>
         </div>
       </div>
@@ -438,6 +441,9 @@
               <button id="hodQuickCheckOutBtn" class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()" disabled>
                 <span>📸 Check Out</span>
               </button>
+              <button id="hodQuickResetCheckInBtn" class="btn btn-light btn-sm" style="display:none;" onclick="App.resetDailyCheckIn()">
+                <span>🔄 Reset</span>
+              </button>
             </div>
           </div>
         </div>
@@ -541,12 +547,15 @@
               </div>
             </div>
 
-            <div style="display:flex; gap:10px;">
-              <button id="hodCheckInBtn" class="btn btn-primary" style="flex:1;" onclick="App.triggerStaffDailyCheckIn()">
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button id="hodCheckInBtn" class="btn btn-primary" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckIn()">
                 <span>📸 Biometric Check-In</span>
               </button>
-              <button id="hodCheckOutBtn" class="btn btn-outline" style="flex:1;" onclick="App.triggerStaffDailyCheckOut()" disabled>
+              <button id="hodCheckOutBtn" class="btn btn-outline" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckOut()" disabled>
                 <span>📸 Biometric Check-Out</span>
+              </button>
+              <button id="hodResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
+                <span>🔄 Reset Check-In</span>
               </button>
             </div>
           </div>
@@ -867,6 +876,9 @@
                 <button id="oversightQuickCheckOutBtn" class="btn btn-outline btn-sm" onclick="App.triggerStaffDailyCheckOut()" disabled>
                   <span>📸 Check Out</span>
                 </button>
+                <button id="oversightQuickResetCheckInBtn" class="btn btn-light btn-sm" style="display:none;" onclick="App.resetDailyCheckIn()">
+                  <span>🔄 Reset</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1044,12 +1056,15 @@
               </div>
             </div>
 
-            <div style="display:flex; gap:10px;">
-              <button id="oversightCheckInBtn" class="btn btn-primary" style="flex:1;" onclick="App.triggerStaffDailyCheckIn()">
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button id="oversightCheckInBtn" class="btn btn-primary" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckIn()">
                 <span>📸 Biometric Check-In</span>
               </button>
-              <button id="oversightCheckOutBtn" class="btn btn-outline" style="flex:1;" onclick="App.triggerStaffDailyCheckOut()" disabled>
+              <button id="oversightCheckOutBtn" class="btn btn-outline" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckOut()" disabled>
                 <span>📸 Biometric Check-Out</span>
+              </button>
+              <button id="oversightResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
+                <span>🔄 Reset Check-In</span>
               </button>
             </div>
           </div>
@@ -1678,7 +1693,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.10
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.11
         </div>
       </div>
 
@@ -2210,8 +2225,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.10" defer></script>
-  <script src="js/api.js?v=1.2.10" defer></script>
-  <script src="js/app.js?v=1.2.10" defer></script>
+  <script src="js/charts.js?v=1.2.11" defer></script>
+  <script src="js/api.js?v=1.2.11" defer></script>
+  <script src="js/app.js?v=1.2.11" defer></script>
 </body>
 </html>

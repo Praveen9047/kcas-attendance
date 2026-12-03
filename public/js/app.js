@@ -677,6 +677,8 @@ const App = {
     const quickTime = hasQuickStrip ? document.getElementById(`${prefix}QuickCheckInTime`) : null;
     const quickInBtn = hasQuickStrip ? document.getElementById(`${prefix}QuickCheckInBtn`) : null;
     const quickOutBtn = hasQuickStrip ? document.getElementById(`${prefix}QuickCheckOutBtn`) : null;
+    const resetBtn = document.getElementById(`${prefix}ResetCheckInBtn`);
+    const quickResetBtn = hasQuickStrip ? document.getElementById(`${prefix}QuickResetCheckInBtn`) : null;
 
     if (checkIn && checkIn.check_in_time) {
       const formattedIn = this.formatTime(checkIn.check_in_time);
@@ -709,6 +711,8 @@ const App = {
       if (outBtn) outBtn.disabled = Boolean(checkIn.check_out_time);
       if (quickInBtn) quickInBtn.disabled = true;
       if (quickOutBtn) quickOutBtn.disabled = Boolean(checkIn.check_out_time);
+      if (resetBtn) resetBtn.style.display = 'inline-flex';
+      if (quickResetBtn) quickResetBtn.style.display = 'inline-flex';
 
       if (checkInTimeEl) checkInTimeEl.textContent = formattedIn;
       if (checkInLateNote) {
@@ -745,6 +749,8 @@ const App = {
       if (outBtn) outBtn.disabled = true;
       if (quickInBtn) quickInBtn.disabled = false;
       if (quickOutBtn) quickOutBtn.disabled = true;
+      if (resetBtn) resetBtn.style.display = 'none';
+      if (quickResetBtn) quickResetBtn.style.display = 'none';
     }
   },
 
@@ -1378,6 +1384,30 @@ const App = {
     document.getElementById('faceConfirmActionBtn').style.display = 'none';
   },
 
+  async reloadCurrentRoleDashboard() {
+    if (!this.currentUser) return;
+    if (this.isFacultyRole(this.currentUser.role)) {
+      await this.loadStaffDashboard();
+    } else if (this.currentUser.role === 'hod') {
+      await this.loadHodDashboard();
+    } else if (this.isOversightRole(this.currentUser.role)) {
+      await this.loadAdminDashboard();
+    }
+  },
+
+  async resetDailyCheckIn() {
+    if (!confirm("Reset today's Check-In? This cancels your current Check-In so you can mark a fresh Biometric Check-In.")) {
+      return;
+    }
+    try {
+      const res = await API.staffResetCheckIn();
+      this.showToast(res.message || "Today's Check-In reset! You can now mark a fresh Check-In.", 'success');
+      await this.reloadCurrentRoleDashboard();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
   async confirmAndSubmitFaceAuth() {
     const confirmBtn = document.getElementById('faceConfirmActionBtn');
     if (confirmBtn) {
@@ -1398,14 +1428,7 @@ const App = {
       }
 
       this.closeFaceAuthModal();
-
-      if (this.isFacultyRole(this.currentUser.role)) {
-        await this.loadStaffDashboard();
-      } else if (this.currentUser.role === 'hod') {
-        await this.loadHodDashboard();
-      } else if (this.isOversightRole(this.currentUser.role)) {
-        await this.loadAdminDashboard();
-      }
+      await this.reloadCurrentRoleDashboard();
     } catch (err) {
       this.showToast(err.message, 'error');
     } finally {
