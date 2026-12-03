@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.14">
+  <link rel="stylesheet" href="css/style.css?v=1.2.15">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -987,6 +987,10 @@
                 <span class="quick-action-icon">📢</span>
                 <span class="quick-action-label">Notifications</span>
               </div>
+              <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('busgps')">
+                <span class="quick-action-icon">🚌</span>
+                <span class="quick-action-label">Live Bus GPS</span>
+              </div>
               <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('settings')">
                 <span class="quick-action-icon">⚙️</span>
                 <span class="quick-action-label">App Settings</span>
@@ -1616,6 +1620,136 @@
           </div>
         </div>
 
+        <!-- ADMIN SUB-TAB 10: COLLEGE BUS LIVE GPS MONITOR (MASTER ADMIN ONLY • PROTRACK) -->
+        <div id="adminTabBusGps" style="display:none;">
+          <div class="card" style="border:1.5px solid #FECDD3; margin-bottom:16px;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">
+                  🚌 College Bus Live GPS Monitor (Protrack365)
+                </h3>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">
+                  Real-time college bus coordinates, speed, ignition (ACC) &amp; distance from KCAS Campus — Master Admin Only.
+                </p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <button type="button" id="busGpsRefreshBtn" class="btn btn-primary btn-sm" onclick="App.loadBusGpsOverview(true)">
+                  <span>🔄 Refresh Live GPS</span>
+                </button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="App.openBusModal()">
+                  <span>➕ Add College Bus</span>
+                </button>
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:9px 12px; margin-bottom:12px; font-size:12px;">
+              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:700; color:#0F172A;">
+                <input type="checkbox" id="busGpsAutoRefreshCheckbox" checked style="width:16px; height:16px; accent-color:#B91C1C;" onchange="App.toggleBusGpsAutoRefresh(this.checked)">
+                <span>Auto-Refresh Live Telemetry (Every 15s)</span>
+              </label>
+              <span id="busGpsLastSyncText" style="color:#64748B; font-weight:600;">Waiting for GPS check...</span>
+            </div>
+
+            <div id="busGpsLiveNoticeBox" style="display:none; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:12px; color:#92400E;"></div>
+
+            <!-- 4 Fleet Summary Metrics -->
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px;">
+              <div class="metric-card" style="cursor:default;">
+                <div class="metric-value" id="busMetricTotal">0</div>
+                <div class="metric-label">Total Buses</div>
+              </div>
+              <div class="metric-card" style="cursor:default;">
+                <div class="metric-value" style="color:#059669;" id="busMetricMoving">0</div>
+                <div class="metric-label">Moving Now</div>
+              </div>
+              <div class="metric-card" style="cursor:default;">
+                <div class="metric-value" style="color:#2563EB;" id="busMetricParked">0</div>
+                <div class="metric-label">Parked / Idle</div>
+              </div>
+              <div class="metric-card" style="cursor:default;">
+                <div class="metric-value" style="color:#64748B;" id="busMetricOffline">0</div>
+                <div class="metric-label">Offline</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Live Map Card -->
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C; font-size:15.5px; font-weight:800;">🗺️ Live Bus Map &amp; Route Position</h3>
+                <span id="busGpsSelectedInfo" style="font-size:11.5px; color:#64748B; display:block; margin-top:2px;">Showing KCAS Campus Center (Palayam Road, Karur)</span>
+              </div>
+              <a id="busGpsOpenExternalMapBtn" href="https://www.google.com/maps?q=10.730227,78.222307" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">
+                <span>📍 Open in Google Maps</span>
+              </a>
+            </div>
+            <div id="busGpsLeafletMap" style="width:100%; height:300px; border-radius:12px; border:1px solid #E2E8F0; background:#F8FAFC; overflow:hidden; display:none;"></div>
+            <div id="busGpsMapFallback" style="width:100%; min-height:170px; border-radius:12px; border:1px dashed #CBD5E1; background:#FAF9F9; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:18px; text-align:center; gap:6px;">
+              <span style="font-size:28px;">🚌</span>
+              <strong style="font-size:13.5px; color:#0F172A;">College Bus Map Preview Ready</strong>
+              <span style="font-size:12px; color:#64748B; max-width:440px;">Connect your Protrack account below and add Bus IMEIs to view live bus pins directly on the map.</span>
+            </div>
+          </div>
+
+          <!-- Registered College Buses List -->
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <h3 class="card-title" style="color:#B91C1C; font-size:15.5px; font-weight:800;">🚍 Registered College Buses</h3>
+            </div>
+            <div id="busGpsFleetList" style="display:flex; flex-direction:column; gap:10px;">
+              <div style="text-align:center; padding:16px; color:#64748B;">Loading registered buses...</div>
+            </div>
+          </div>
+
+          <!-- Protrack365 Open API Settings Card -->
+          <div class="card" style="border:1.5px solid #FECDD3;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C; font-size:15.5px; font-weight:800;">⚙️ Protrack365 Account &amp; Open API Setup</h3>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">Saved in database &amp; auto-synced with Cloud Backup so settings survive Render restarts.</p>
+              </div>
+              <span id="protrackConfigBadge" class="status-badge status-pending">Not Configured</span>
+            </div>
+
+            <form id="busGpsConfigForm" onsubmit="App.handleSaveBusGpsConfig(event)">
+              <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+                <div class="form-group">
+                  <label class="form-label" for="protrackApiBaseInput">Protrack Server URL</label>
+                  <input type="text" id="protrackApiBaseInput" class="form-input" value="https://api.protrack365.com" placeholder="https://api.protrack365.com" required>
+                  <span class="form-hint">Default Open API host: <code>https://api.protrack365.com</code></span>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="protrackAccountInput">Protrack Account Username</label>
+                  <input type="text" id="protrackAccountInput" class="form-input" placeholder="e.g. kcas_transport" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="protrackPasswordInput">Protrack Password</label>
+                  <input type="password" id="protrackPasswordInput" class="form-input" placeholder="Enter password (or leave blank if saved)">
+                </div>
+              </div>
+
+              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:700; color:#0F172A; margin:8px 0 12px;">
+                <input type="checkbox" id="protrackEnabledCheckbox" checked style="width:16px; height:16px; accent-color:#B91C1C;">
+                <span>Enable Live Protrack Telemetry Polling</span>
+              </label>
+
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button type="submit" id="saveProtrackConfigBtn" class="btn btn-primary btn-sm">
+                  <span>💾 Save &amp; Test Connection</span>
+                </button>
+                <button type="button" id="syncProtrackDevicesBtn" class="btn btn-outline btn-sm" onclick="App.syncProtrackDevicesNow()">
+                  <span>📥 Auto-Fetch Buses from Protrack</span>
+                </button>
+              </div>
+            </form>
+
+            <div style="margin-top:12px; background:#FEF2F2; border:1px solid #FECDD3; border-radius:10px; padding:10px 12px; font-size:11.5px; color:#7F1D1D; line-height:1.5;">
+              <strong>Protrack Tip:</strong> Standard app accounts sometimes require your GPS dealer/Protrack support to enable <strong>Open API access</strong> (`api.protrack365.com`). Add each bus with its 15-digit GPS tracker <strong>IMEI</strong> above to see live speed &amp; map position here.
+            </div>
+          </div>
+        </div>
+
       </div>
 
     </div>
@@ -1743,7 +1877,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.14
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.15
         </div>
       </div>
 
@@ -2228,19 +2362,58 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.2.14 (Release Build 14)</div>
+        <div><strong>Current Version:</strong> 1.2.15 (Release Build 15)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
         <div><strong>Last Updated:</strong> December 3, 2026</div>
-        <div><strong>Release Notes (v1.2.14):</strong>
+        <div><strong>Release Notes (v1.2.15):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
             <li>5 Official Roles: Admin, Principal, Vice Principal, HOD, and Assistant Professor.</li>
+            <li>Master Administrator-only Protrack365 College Bus Live GPS Monitor &amp; Map.</li>
             <li>Master Administrator-only full controls, system settings, cloud/weekly backups &amp; Leave Approvals (Accept/Reject).</li>
             <li>Principal &amp; Vice Principal View-Only College Oversight + Own Biometric Attendance, Class Duty &amp; Personal Profile edit.</li>
-            <li>Weekly Sunday Automatic Cloud &amp; Local Snapshot Backup + Stability Hardening.</li>
           </ul>
         </div>
       </div>
       <button class="btn btn-primary" onclick="App.closeAppInfoModal()" style="width:100%; margin-top:14px;">Close</button>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit College Bus (Master Admin Only) -->
+  <div id="busEditModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content" style="max-width:460px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 id="busModalTitle" style="font-size:17px; color:#B91C1C; font-weight:800;">➕ Register College Bus GPS</h3>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.closeBusModal()">✕</button>
+      </div>
+      <form id="busEditForm" onsubmit="App.handleSaveBus(event)">
+        <input type="hidden" id="editBusId">
+        <div class="form-group">
+          <label class="form-label" for="busNumberInput">Bus Number / Name</label>
+          <input type="text" id="busNumberInput" class="form-input" placeholder="e.g. KCAS Bus 01 (TN 47 AB 1234)" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="busImeiInput">GPS Device IMEI Number</label>
+          <input type="text" id="busImeiInput" class="form-input" placeholder="e.g. 358899051025339" required>
+          <span class="form-hint">15-digit IMEI from your Protrack365 GPS tracker</span>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="busRouteInput">Bus Route Name (Optional)</label>
+          <input type="text" id="busRouteInput" class="form-input" placeholder="e.g. Karur - Kulithalai - KCAS Campus">
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="busDriverNameInput">Driver Name</label>
+            <input type="text" id="busDriverNameInput" class="form-input" placeholder="Optional">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="busDriverPhoneInput">Driver Phone</label>
+            <input type="tel" id="busDriverPhoneInput" class="form-input" placeholder="e.g. 9876543210">
+          </div>
+        </div>
+        <button type="submit" id="saveBusModalBtn" class="btn btn-primary btn-lg" style="width:100%; margin-top:8px;">
+          <span>💾 Save College Bus</span>
+        </button>
+      </form>
     </div>
   </div>
 
@@ -2296,8 +2469,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.14" defer></script>
-  <script src="js/api.js?v=1.2.14" defer></script>
-  <script src="js/app.js?v=1.2.14" defer></script>
+  <script src="js/charts.js?v=1.2.15" defer></script>
+  <script src="js/api.js?v=1.2.15" defer></script>
+  <script src="js/app.js?v=1.2.15" defer></script>
 </body>
 </html>

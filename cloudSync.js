@@ -47,6 +47,7 @@ const BACKUP_TABLES = [
   'subjects',
   'settings',
   'holidays',
+  'college_buses',
   'users',
   'leave_balances',
   'leave_requests',
@@ -122,6 +123,7 @@ function createCloudSyncManager({ db, weeklyDir = path.join(__dirname, 'data', '
       staffAttendance: safeCount('SELECT COUNT(*) as count FROM staff_attendance'),
       dutyLogs: safeCount('SELECT COUNT(*) as count FROM attendance_sessions'),
       leaves: safeCount('SELECT COUNT(*) as count FROM leave_requests'),
+      buses: safeCount('SELECT COUNT(*) as count FROM college_buses'),
       departments: safeCount('SELECT COUNT(*) as count FROM departments'),
       classes: safeCount('SELECT COUNT(*) as count FROM classes')
     };
@@ -340,18 +342,21 @@ function createCloudSyncManager({ db, weeklyDir = path.join(__dirname, 'data', '
     const cloudAtt = Array.isArray(cloudSnapshot.tables.staff_attendance) ? cloudSnapshot.tables.staff_attendance.length : 0;
     const cloudDuties = Array.isArray(cloudSnapshot.tables.attendance_sessions) ? cloudSnapshot.tables.attendance_sessions.length : 0;
     const cloudLeaves = Array.isArray(cloudSnapshot.tables.leave_requests) ? cloudSnapshot.tables.leave_requests.length : 0;
+    const cloudBuses = Array.isArray(cloudSnapshot.tables.college_buses) ? cloudSnapshot.tables.college_buses.length : 0;
 
     // Fresh container boot: local has only untouched default seed rows and zero activity logs
     const localIsFreshSeed =
       local.customUsers === 0 &&
       local.staffAttendance === 0 &&
       local.dutyLogs === 0 &&
-      local.leaves === 0;
+      local.leaves === 0 &&
+      (local.buses || 0) === 0;
     const cloudHasSavedData =
       cloudCustomUsers > 0 ||
       cloudAtt > 0 ||
       cloudDuties > 0 ||
-      cloudLeaves > 0;
+      cloudLeaves > 0 ||
+      cloudBuses > 0;
 
     return localIsFreshSeed && cloudHasSavedData;
   }

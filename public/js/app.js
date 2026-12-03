@@ -335,6 +335,7 @@ const App = {
   },
 
   hideAllViews() {
+    this.stopBusGpsAutoRefresh();
     const viewIds = [
       'loginView',
       'studentDashboardView',
@@ -625,6 +626,7 @@ const App = {
           <button class="tab-btn" data-nav="users" onclick="App.switchAdminTab('users')">👥 Staff & HODs</button>
           <button class="tab-btn" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">🏫 Class Duties</button>
           <button class="tab-btn" data-nav="leaves" onclick="App.switchAdminTab('leaves')">🏖️ Leaves</button>
+          <button class="tab-btn" data-nav="busgps" onclick="App.switchAdminTab('busgps')">🚌 Bus GPS</button>
           <button class="tab-btn" data-nav="reports" onclick="App.switchAdminTab('reports')">📈 Reports</button>
           <button class="tab-btn" data-nav="academics" onclick="App.switchAdminTab('academics')">🏛️ Departments</button>
           <button class="tab-btn" data-nav="settings" onclick="App.switchAdminTab('settings')">⚙️ Settings</button>
@@ -1887,8 +1889,8 @@ const App = {
 
   adminQuickAction(key) {
     const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
-    if (!isAdminOnly && ['users_staff', 'users_hod', 'notifications', 'settings'].includes(key)) {
-      this.showToast('Only Master Administrator can manage users or settings.', 'warning');
+    if (!isAdminOnly && ['users_staff', 'users_hod', 'notifications', 'settings', 'busgps'].includes(key)) {
+      this.showToast('Only Master Administrator can manage users, bus GPS, or settings.', 'warning');
       return;
     }
     if (key === 'myattendance') {
@@ -1913,6 +1915,8 @@ const App = {
       this.switchAdminTab('academics');
     } else if (key === 'leaves') {
       this.switchAdminTab('leaves');
+    } else if (key === 'busgps') {
+      this.switchAdminTab('busgps');
     } else if (key === 'reports' || key === 'analytics') {
       this.switchAdminTab('reports');
     } else if (key === 'notifications') {
@@ -1936,11 +1940,14 @@ const App = {
 
   switchAdminTab(tab) {
     const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
-    if (!isAdminOnly && ['settings', 'broadcast', 'audit'].includes(tab)) {
+    if (!isAdminOnly && ['settings', 'broadcast', 'audit', 'busgps'].includes(tab)) {
       tab = 'overview';
     }
     if (isAdminOnly && tab === 'myattendance') {
       tab = 'overview';
+    }
+    if (tab !== 'busgps') {
+      this.stopBusGpsAutoRefresh();
     }
     this.adminCurrentTab = tab;
     this.hideAllViews();
@@ -1962,7 +1969,8 @@ const App = {
       academics: 'adminTabAcademics',
       settings: 'adminTabSettings',
       broadcast: 'adminTabBroadcast',
-      audit: 'adminTabAudit'
+      audit: 'adminTabAudit',
+      busgps: 'adminTabBusGps'
     };
     Object.entries(adminTabIds).forEach(([t, elId]) => {
       const el = document.getElementById(elId);
@@ -1990,7 +1998,10 @@ const App = {
     else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();
     else if (tab === 'reports') this.renderAnalyticsCanvas();
-    else if (tab === 'settings') {
+    else if (tab === 'busgps') {
+      this.loadBusGpsOverview(true);
+      this.startBusGpsAutoRefresh();
+    } else if (tab === 'settings') {
       this.syncCampusLocationConfig();
       this.loadCloudBackupStatus();
     }
@@ -3660,6 +3671,386 @@ const App = {
       const res = await API.triggerCloudSync();
       this.showToast(res.message || 'Database synced to Secret GitHub Cloud Backup!', 'success');
       await this.loadCloudBackupStatus();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  // -------------------------------------------------------------
+  // College Bus Live GPS Monitor (Master Admin Only • Protrack365)
+  // -------------------------------------------------------------
+  startBusGpsAutoRefresh() {
+    this.stopBusGpsAutoRefresh();
+    const chk = document.getElementById('busGpsAutoRefreshCheckbox');
+    if (chk && !chk.checked) return;
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    this._busGpsTimer = setInterval(() => {
+      if (this.adminCurrentTab !== 'busgps' || document.getElementById('adminDashboardView')?.style.display === 'none') {
+        this.stopBusGpsAutoRefresh();
+        return;
+      }
+      this.loadBusGpsOverview(true, true);
+    }, 15000);
+  },
+
+  stopBusGpsAutoRefresh() {
+    if (this._busGpsTimer) {
+      clearInterval(this._busGpsTimer);
+      this._busGpsTimer = null;
+    }
+  },
+
+  toggleBusGpsAutoRefresh(enabled) {
+    if (enabled && this.adminCurrentTab === 'busgps') {
+      this.startBusGpsAutoRefresh();
+      this.loadBusGpsOverview(true);
+    } else {
+      this.stopBusGpsAutoRefresh();
+    }
+  },
+
+  async loadBusGpsOverview(wantLive = true, silent = false) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const refreshBtn = document.getElementById('busGpsRefreshBtn');
+    if (refreshBtn && !silent) refreshBtn.disabled = true;
+
+    try {
+      const res = await API.getBusGpsOverview(wantLive);
+      this._busGpsBuses = res.buses || [];
+      this._busGpsCampus = res.campus || { latitude: this.CAMPUS_LAT, longitude: this.CAMPUS_LNG, name: 'KCAS Campus' };
+      this._busGpsConfig = res.config || {};
+
+      const sum = res.summary || {};
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v ?? 0; };
+      setTxt('busMetricTotal', sum.totalBuses ?? 0);
+      setTxt('busMetricMoving', sum.movingCount ?? 0);
+      setTxt('busMetricParked', sum.parkedCount ?? 0);
+      setTxt('busMetricOffline', sum.offlineCount ?? 0);
+
+      // Update Protrack settings form cleanly (keep password blank)
+      const cfg = res.config || {};
+      const baseEl = document.getElementById('protrackApiBaseInput');
+      const accEl = document.getElementById('protrackAccountInput');
+      const pwdEl = document.getElementById('protrackPasswordInput');
+      const enEl = document.getElementById('protrackEnabledCheckbox');
+      const badgeEl = document.getElementById('protrackConfigBadge');
+      if (baseEl && cfg.apiBase && !baseEl.matches(':focus')) baseEl.value = cfg.apiBase;
+      if (accEl && cfg.account !== undefined && !accEl.matches(':focus')) accEl.value = cfg.account || '';
+      if (pwdEl && cfg.hasPassword) pwdEl.placeholder = '•••••••• (Saved — leave blank to keep)';
+      if (enEl) enEl.checked = cfg.enabled !== false;
+      if (badgeEl) {
+        badgeEl.className = `status-badge ${cfg.configured ? 'status-present' : 'status-late'}`;
+        badgeEl.textContent = cfg.configured ? '✅ PROTRACK CONFIGURED' : '⚙️ SETUP REQUIRED';
+      }
+
+      const lastSyncEl = document.getElementById('busGpsLastSyncText');
+      if (lastSyncEl) {
+        lastSyncEl.textContent = cfg.lastLiveSyncAt
+          ? `Last Synced: ${new Date(cfg.lastLiveSyncAt).toLocaleTimeString('en-IN')}`
+          : (cfg.configured ? 'Ready for live Protrack sync' : 'Enter Protrack credentials below');
+      }
+
+      const noticeEl = document.getElementById('busGpsLiveNoticeBox');
+      if (noticeEl) {
+        if (res.liveError) {
+          noticeEl.style.display = 'block';
+          noticeEl.textContent = `⚠️ Protrack Live Sync Note: ${res.liveError}`;
+        } else if (!cfg.configured) {
+          noticeEl.style.display = 'block';
+          noticeEl.textContent = 'ℹ️ Enter your Protrack365 Account & Password below and add College Bus IMEI numbers to monitor live bus GPS.';
+        } else {
+          noticeEl.style.display = 'none';
+        }
+      }
+
+      this.renderBusGpsFleet(this._busGpsBuses);
+      this.renderBusGpsMap(this._busGpsBuses, this._busGpsCampus).catch(() => {});
+    } catch (err) {
+      if (!silent) this.showToast(err.message, 'error');
+    } finally {
+      if (refreshBtn && !silent) refreshBtn.disabled = false;
+    }
+  },
+
+  renderBusGpsFleet(buses) {
+    const container = document.getElementById('busGpsFleetList');
+    if (!container) return;
+
+    this._busGpsMapById = {};
+    if (!buses || buses.length === 0) {
+      container.innerHTML = `<div style="text-align:center; padding:22px 12px; color:#64748B; background:#FAF9F9; border:1px dashed #CBD5E1; border-radius:12px;">No college buses registered yet. Click <strong>➕ Add College Bus</strong> or <strong>📥 Auto-Fetch Buses from Protrack</strong> below.</div>`;
+      return;
+    }
+
+    container.innerHTML = buses.map(b => {
+      this._busGpsMapById[b.id] = b;
+      let statusBadge = `<span class="status-badge status-pending">⚪ OFFLINE</span>`;
+      if (b.status === 'moving') statusBadge = `<span class="status-badge status-present">🟢 MOVING • ${Math.round(b.speed)} km/h</span>`;
+      else if (b.status === 'idling') statusBadge = `<span class="status-badge status-late">🟡 IDLING (ACC ON)</span>`;
+      else if (b.status === 'parked') statusBadge = `<span class="status-badge" style="background:#EFF6FF; color:#1D4ED8;">🔵 PARKED</span>`;
+
+      const accText = b.accStatus === 1 ? '🔑 IGNITION ON' : (b.accStatus === 0 ? '🔒 IGNITION OFF' : 'ACC N/A');
+      const pingText = b.latestPingMs ? new Date(b.latestPingMs).toLocaleString('en-IN') : 'No GPS signal yet';
+      const distText = b.distanceKm != null ? `${b.distanceKm} km from KCAS` : 'Location pending';
+
+      return `
+        <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
+            <div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:14.5px; color:#0F172A;">🚌 ${this.escapeHtml(b.busNumber)}</strong>
+                <span style="font-size:11px; color:#64748B; font-family:monospace;">IMEI: ${this.escapeHtml(b.imei)}</span>
+              </div>
+              <div style="font-size:12px; color:#475569; margin-top:3px;">
+                ${b.routeName ? `<strong>Route:</strong> ${this.escapeHtml(b.routeName)}` : 'College Route'}
+                ${b.driverName ? ` • Driver: ${this.escapeHtml(b.driverName)}` : ''}
+                ${b.driverPhone ? ` • <a href="tel:${this.escapeHtml(b.driverPhone)}" style="color:#B91C1C; font-weight:700; text-decoration:none;">📞 ${this.escapeHtml(b.driverPhone)}</a>` : ''}
+              </div>
+            </div>
+            <div>${statusBadge}</div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; padding-top:8px; border-top:1px dashed #E2E8F0; font-size:11.5px; color:#475569;">
+            <div style="display:flex; flex-wrap:wrap; gap:10px;">
+              <span>${this.escapeHtml(accText)}</span>
+              <span>📏 ${this.escapeHtml(distText)}</span>
+              <span>🕒 ${this.escapeHtml(pingText)}</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${b.lat != null && b.lng != null ? `
+                <button type="button" class="btn btn-outline btn-sm" onclick="App.focusBusOnMap(${b.id})">📍 Map</button>
+                <a href="${this.escapeHtml(b.googleMapsUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">🗺️ Google Maps</a>
+              ` : ''}
+              <button type="button" class="btn btn-outline btn-sm" onclick="App.openBusModal(${b.id})">✏️ Edit</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="App.handleDeleteBus(${b.id}, '${this.escapeHtml(b.busNumber)}')">🗑️</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  focusBusOnMap(busId) {
+    const b = this._busGpsMapById?.[busId];
+    if (!b || b.lat == null || b.lng == null) return;
+    const infoEl = document.getElementById('busGpsSelectedInfo');
+    const extBtn = document.getElementById('busGpsOpenExternalMapBtn');
+    if (infoEl) {
+      infoEl.textContent = `🚌 ${b.busNumber} • ${Math.round(b.speed)} km/h • ${b.distanceKm ?? '?'} km from KCAS (${b.lat.toFixed(5)}, ${b.lng.toFixed(5)})`;
+    }
+    if (extBtn && b.googleMapsUrl) extBtn.href = b.googleMapsUrl;
+    if (this._busLeafletMap && this._busLeafletMarkers?.[busId]) {
+      this._busLeafletMap.setView([b.lat, b.lng], 15, { animate: true });
+      this._busLeafletMarkers[busId].openPopup();
+    }
+    const mapCard = document.getElementById('busGpsLeafletMap');
+    if (mapCard && mapCard.style.display !== 'none') {
+      mapCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  },
+
+  async ensureLeafletLoaded() {
+    if (window.L) return true;
+    if (this._leafletPromise) return this._leafletPromise;
+    this._leafletPromise = new Promise(resolve => {
+      try {
+        if (!document.getElementById('leafletCssCdn')) {
+          const link = document.createElement('link');
+          link.id = 'leafletCssCdn';
+          link.rel = 'stylesheet';
+          link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+          document.head.appendChild(link);
+        }
+        const script = document.createElement('script');
+        script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        script.onload = () => resolve(Boolean(window.L));
+        script.onerror = () => resolve(false);
+        setTimeout(() => resolve(Boolean(window.L)), 3500);
+        document.head.appendChild(script);
+      } catch {
+        resolve(false);
+      }
+    });
+    return this._leafletPromise;
+  },
+
+  async renderBusGpsMap(buses, campus) {
+    const mapDiv = document.getElementById('busGpsLeafletMap');
+    const fallbackEl = document.getElementById('busGpsMapFallback');
+    if (!mapDiv) return;
+
+    const cLat = campus?.latitude ?? this.CAMPUS_LAT;
+    const cLng = campus?.longitude ?? this.CAMPUS_LNG;
+    const tracked = (buses || []).filter(b => b.lat != null && b.lng != null);
+
+    const extBtn = document.getElementById('busGpsOpenExternalMapBtn');
+    const infoEl = document.getElementById('busGpsSelectedInfo');
+    if (tracked.length > 0) {
+      const first = tracked[0];
+      if (extBtn && first.googleMapsUrl) extBtn.href = first.googleMapsUrl;
+      if (infoEl) infoEl.textContent = `Tracking ${tracked.length} bus(es) live around ${campus?.name || 'KCAS Campus'}`;
+    } else {
+      if (extBtn) extBtn.href = `https://www.google.com/maps?q=${cLat},${cLng}`;
+      if (infoEl) infoEl.textContent = `Showing KCAS Campus Center (${cLat.toFixed(5)}, ${cLng.toFixed(5)})`;
+    }
+
+    const leafletOk = await this.ensureLeafletLoaded();
+    if (!leafletOk || !window.L) {
+      mapDiv.style.display = 'none';
+      if (fallbackEl) fallbackEl.style.display = 'flex';
+      return;
+    }
+
+    if (fallbackEl) fallbackEl.style.display = 'none';
+    mapDiv.style.display = 'block';
+
+    if (!this._busLeafletMap) {
+      this._busLeafletMap = window.L.map('busGpsLeafletMap').setView([cLat, cLng], 12);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap',
+        maxZoom: 18
+      }).addTo(this._busLeafletMap);
+      this._busMarkersLayer = window.L.layerGroup().addTo(this._busLeafletMap);
+    }
+
+    setTimeout(() => { try { this._busLeafletMap.invalidateSize(); } catch {} }, 120);
+    this._busMarkersLayer.clearLayers();
+    this._busLeafletMarkers = {};
+
+    const boundsPts = [[cLat, cLng]];
+    const campusIcon = window.L.divIcon({
+      className: 'kcas-map-pin',
+      html: '<div style="background:#B91C1C;color:#fff;padding:3px 7px;border-radius:12px;font-weight:800;font-size:11px;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3);">🏫 KCAS</div>',
+      iconSize: [70, 24]
+    });
+    window.L.marker([cLat, cLng], { icon: campusIcon })
+      .bindPopup(`<strong>${this.escapeHtml(campus?.name || 'KCAS Campus')}</strong><br>Palayam Road, Karur`)
+      .addTo(this._busMarkersLayer);
+
+    for (const b of tracked) {
+      boundsPts.push([b.lat, b.lng]);
+      const color = b.status === 'moving' ? '#059669' : (b.status === 'idling' ? '#D97706' : '#2563EB');
+      const busIcon = window.L.divIcon({
+        className: 'kcas-bus-pin',
+        html: `<div style="background:${color};color:#fff;padding:3px 8px;border-radius:12px;font-weight:800;font-size:11px;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3);">🚌 ${this.escapeHtml(b.busNumber)}</div>`,
+        iconSize: [110, 24]
+      });
+      const marker = window.L.marker([b.lat, b.lng], { icon: busIcon })
+        .bindPopup(`<strong>🚌 ${this.escapeHtml(b.busNumber)}</strong><br>Speed: ${Math.round(b.speed)} km/h<br>Distance: ${b.distanceKm ?? '?'} km from KCAS`)
+        .addTo(this._busMarkersLayer);
+      this._busLeafletMarkers[b.id] = marker;
+    }
+
+    if (boundsPts.length > 1) {
+      this._busLeafletMap.fitBounds(boundsPts, { padding: [46, 46], maxZoom: 14 });
+    } else {
+      this._busLeafletMap.setView([cLat, cLng], 13);
+    }
+  },
+
+  openBusModal(busId = null) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can manage college buses.', 'warning');
+      return;
+    }
+    const modal = document.getElementById('busEditModal');
+    const titleEl = document.getElementById('busModalTitle');
+    const idEl = document.getElementById('editBusId');
+    const numEl = document.getElementById('busNumberInput');
+    const imeiEl = document.getElementById('busImeiInput');
+    const routeEl = document.getElementById('busRouteInput');
+    const drvEl = document.getElementById('busDriverNameInput');
+    const phoneEl = document.getElementById('busDriverPhoneInput');
+
+    const b = busId ? this._busGpsMapById?.[busId] : null;
+    if (idEl) idEl.value = b ? String(b.id) : '';
+    if (titleEl) titleEl.textContent = b ? '✏️ Edit College Bus' : '➕ Register College Bus GPS';
+    if (numEl) numEl.value = b ? b.busNumber : '';
+    if (imeiEl) imeiEl.value = b ? b.imei : '';
+    if (routeEl) routeEl.value = b ? (b.routeName || '') : '';
+    if (drvEl) drvEl.value = b ? (b.driverName || '') : '';
+    if (phoneEl) phoneEl.value = b ? (b.driverPhone || '') : '';
+    if (modal) modal.style.display = 'flex';
+  },
+
+  closeBusModal() {
+    const modal = document.getElementById('busEditModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async handleSaveBus(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const busId = document.getElementById('editBusId')?.value;
+    const payload = {
+      busNumber: document.getElementById('busNumberInput')?.value.trim(),
+      imei: document.getElementById('busImeiInput')?.value.trim(),
+      routeName: document.getElementById('busRouteInput')?.value.trim(),
+      driverName: document.getElementById('busDriverNameInput')?.value.trim(),
+      driverPhone: document.getElementById('busDriverPhoneInput')?.value.trim()
+    };
+    const btn = document.getElementById('saveBusModalBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = busId
+        ? await API.updateCollegeBus(busId, payload)
+        : await API.createCollegeBus(payload);
+      this.showToast(res.message || 'College Bus saved!', 'success');
+      this.closeBusModal();
+      await this.loadBusGpsOverview(true);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async handleDeleteBus(busId, busNumber) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    if (!confirm(`Remove '${busNumber}' from College Bus GPS Monitoring?`)) return;
+    try {
+      const res = await API.deleteCollegeBus(busId);
+      this.showToast(res.message || 'Bus removed.', 'success');
+      await this.loadBusGpsOverview(false);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async handleSaveBusGpsConfig(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const btn = document.getElementById('saveProtrackConfigBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const payload = {
+        apiBase: document.getElementById('protrackApiBaseInput')?.value.trim() || 'https://api.protrack365.com',
+        account: document.getElementById('protrackAccountInput')?.value.trim(),
+        password: document.getElementById('protrackPasswordInput')?.value,
+        enabled: document.getElementById('protrackEnabledCheckbox')?.checked !== false,
+        testConnection: true
+      };
+      const res = await API.saveBusGpsConfig(payload);
+      const pwdEl = document.getElementById('protrackPasswordInput');
+      if (pwdEl) pwdEl.value = '';
+      this.showToast(res.message || 'Protrack settings saved!', res.connectionOk === false ? 'warning' : 'success');
+      await this.loadBusGpsOverview(true);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async syncProtrackDevicesNow() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const btn = document.getElementById('syncProtrackDevicesBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.syncProtrackDevices();
+      this.showToast(res.message || 'Synced Protrack devices!', 'success');
+      await this.loadBusGpsOverview(true);
     } catch (err) {
       this.showToast(err.message, 'error');
     } finally {

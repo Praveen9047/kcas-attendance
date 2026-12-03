@@ -320,6 +320,24 @@ function runMigrations() {
         created_at TEXT DEFAULT (datetime('now', 'localtime')),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS college_buses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bus_number TEXT NOT NULL,
+        route_name TEXT,
+        imei TEXT UNIQUE NOT NULL,
+        driver_name TEXT,
+        driver_phone TEXT,
+        is_active INTEGER DEFAULT 1,
+        last_lat REAL,
+        last_lng REAL,
+        last_speed REAL DEFAULT 0,
+        last_course REAL DEFAULT 0,
+        last_acc_status INTEGER DEFAULT -1,
+        last_gps_time INTEGER,
+        last_heart_time INTEGER,
+        created_at TEXT DEFAULT (datetime('now', 'localtime'))
+      );
     `);
 
     // 2. Ensure all user columns exist first
@@ -438,9 +456,13 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.14', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.15', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('protrack_api_base', 'https://api.protrack365.com', 'Protrack Open API server URL for college bus GPS monitoring')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('protrack_account', '', 'Protrack Open API account username')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('protrack_password', '', 'Protrack Open API account password')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('protrack_enabled', '1', 'Protrack live bus GPS integration enabled (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:10', 'Morning check-in on-time cutoff (10:10 AM)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('evening_checkout_start', '15:00', 'College end / evening check-out start time (03:00 PM)')").run();

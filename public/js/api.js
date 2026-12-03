@@ -463,6 +463,45 @@ const API = {
       method: 'POST',
       body: JSON.stringify({})
     });
+  },
+
+  // College Bus GPS Monitoring (Protrack Open API - Master Admin Only)
+  async getBusGpsOverview(live = false) {
+    return this.request(`/api/admin/bus-gps/overview${live ? '?live=1' : ''}`);
+  },
+
+  async saveBusGpsConfig(data) {
+    return this.request('/api/admin/bus-gps/config', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async createCollegeBus(data) {
+    return this.request('/api/admin/bus-gps/buses', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async updateCollegeBus(busId, data) {
+    return this.request(`/api/admin/bus-gps/buses/${busId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteCollegeBus(busId) {
+    return this.request(`/api/admin/bus-gps/buses/${busId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async syncProtrackDevices() {
+    return this.request('/api/admin/bus-gps/sync-devices', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
   }
 };
 

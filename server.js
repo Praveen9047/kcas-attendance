@@ -6,8 +6,10 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { db, hashPassword, verifyPassword, logAudit, MONTHLY_LEAVE_QUOTAS, getIstMonthKey } = require('./db.js');
 const { createCloudSyncManager } = require('./cloudSync.js');
+const { createProtrackService } = require('./protrackService.js');
 const weeklyBackupDir = path.join(path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'kcas_attendance.db')), 'weekly_backups');
 const cloudSync = createCloudSyncManager({ db, weeklyDir: weeklyBackupDir });
+const protrack = createProtrackService({ db });
 
 // Pre-flight safeguard: Ensure photo_url and required columns exist
 try {
@@ -474,7 +476,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.14', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.15', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -2941,7 +2943,9 @@ const server = http.createServer(async (req, res) => {
 
         // System Settings
         if (pathname === '/api/admin/settings' && req.method === 'GET') {
-          const settings = db.prepare('SELECT * FROM settings').all();
+          const settings = db.prepare('SELECT * FROM settings').all().map(s => (
+            s.key === 'protrack_password' && s.value ? { ...s, value: '••••••••' } : s
+          ));
           const holidays = db.prepare('SELECT * FROM holidays ORDER BY date ASC').all();
           return sendJson(res, 200, { success: true, settings, holidays });
         }
@@ -3382,6 +3386,286 @@ const server = http.createServer(async (req, res) => {
             status: cloudSync.getStatus(),
             message: `Restored Weekly Sunday Backup (${sundayDate}) successfully (${summary.users} accounts, ${summary.staffAttendance} attendance records).`
           });
+        }
+
+        // -----------------------------------------------------------
+        // COLLEGE BUS LIVE GPS MONITORING (Protrack365 - Master Admin Only)
+        // -----------------------------------------------------------
+        if (pathname.startsWith('/api/admin/bus-gps')) {
+          if (auth.role !== 'admin') {
+            return sendError(res, 403, 'Forbidden: Only Master Administrator can access College Bus GPS Monitoring.');
+          }
+
+          if (pathname === '/api/admin/bus-gps/overview' && req.method === 'GET') {
+            const wantLive = parsedUrl.searchParams.get('live') === '1' || parsedUrl.searchParams.get('live') === 'true';
+            const rows = db.prepare('SELECT * FROM college_buses ORDER BY bus_number ASC, id ASC').all();
+            const cfg = protrack.getConfig();
+            const settings = getSettings();
+            const campusLat = parseFloat(settings.campus_latitude || '10.730227');
+            const campusLng = parseFloat(settings.campus_longitude || '78.222307');
+
+            let liveError = null;
+            let liveFetched = false;
+            const liveMap = new Map();
+
+            if (wantLive && cfg.configured && cfg.enabled && rows.length > 0) {
+              const activeImeis = rows.filter(b => b.is_active !== 0 && b.imei).map(b => b.imei);
+              if (activeImeis.length > 0) {
+                try {
+                  const fetched = await protrack.fetchLiveTracks(activeImeis);
+                  liveFetched = true;
+                  const updStmt = db.prepare(`
+                    UPDATE college_buses
+                    SET last_lat = ?, last_lng = ?, last_speed = ?, last_course = ?,
+                        last_acc_status = ?, last_gps_time = ?, last_heart_time = ?
+                    WHERE id = ?
+                  `);
+                  for (const bus of rows) {
+                    const t = fetched.get(String(bus.imei).trim());
+                    if (!t) continue;
+                    liveMap.set(bus.id, t);
+                    updStmt.run(
+                      t.latitude,
+                      t.longitude,
+                      t.speed,
+                      t.course,
+                      t.accStatus,
+                      t.gpsTimeMs,
+                      t.heartTimeMs,
+                      bus.id
+                    );
+                  }
+                } catch (trackErr) {
+                  liveError = trackErr.message;
+                  protrack.setLastError(liveError);
+                }
+              }
+            }
+
+            const nowMs = Date.now();
+            const buses = rows.map(bus => {
+              const t = liveMap.get(bus.id);
+              const lat = t ? t.latitude : bus.last_lat;
+              const lng = t ? t.longitude : bus.last_lng;
+              const speed = t ? t.speed : (Number(bus.last_speed) || 0);
+              const course = t ? t.course : (Number(bus.last_course) || 0);
+              const accStatus = t ? t.accStatus : (bus.last_acc_status != null ? Number(bus.last_acc_status) : -1);
+              const gpsTimeMs = t ? t.gpsTimeMs : (bus.last_gps_time ? Number(bus.last_gps_time) : null);
+              const heartTimeMs = t ? t.heartTimeMs : (bus.last_heart_time ? Number(bus.last_heart_time) : null);
+              const latestPingMs = Math.max(gpsTimeMs || 0, heartTimeMs || 0) || null;
+              const hasCoords = Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && !(Number(lat) === 0 && Number(lng) === 0);
+              const isStale = !latestPingMs || (nowMs - latestPingMs > 15 * 60 * 1000);
+
+              let status = 'offline';
+              if (bus.is_active !== 0 && hasCoords && !isStale) {
+                if (speed >= 2) status = 'moving';
+                else if (accStatus === 1) status = 'idling';
+                else status = 'parked';
+              }
+
+              const distanceMeters = hasCoords
+                ? getDistanceInMeters(Number(lat), Number(lng), campusLat, campusLng)
+                : null;
+              const distanceKm = distanceMeters !== null ? Math.round((distanceMeters / 1000) * 100) / 100 : null;
+
+              return {
+                id: bus.id,
+                busNumber: bus.bus_number,
+                routeName: bus.route_name || '',
+                imei: bus.imei,
+                driverName: bus.driver_name || '',
+                driverPhone: bus.driver_phone || '',
+                isActive: bus.is_active !== 0,
+                lat: hasCoords ? Number(lat) : null,
+                lng: hasCoords ? Number(lng) : null,
+                speed,
+                course,
+                accStatus,
+                gpsTimeMs,
+                heartTimeMs,
+                latestPingMs,
+                latestPingIso: latestPingMs ? new Date(latestPingMs).toISOString() : null,
+                status,
+                distanceMeters,
+                distanceKm,
+                googleMapsUrl: hasCoords ? `https://www.google.com/maps?q=${Number(lat)},${Number(lng)}` : null
+              };
+            });
+
+            const summary = {
+              totalBuses: buses.length,
+              movingCount: buses.filter(b => b.status === 'moving').length,
+              parkedCount: buses.filter(b => b.status === 'parked' || b.status === 'idling').length,
+              offlineCount: buses.filter(b => b.status === 'offline').length
+            };
+
+            return sendJson(res, 200, {
+              success: true,
+              config: protrack.getStatusMeta(),
+              campus: { latitude: campusLat, longitude: campusLng, name: settings.college_name || 'KCAS Campus' },
+              summary,
+              buses,
+              liveFetched,
+              liveError
+            });
+          }
+
+          if (pathname === '/api/admin/bus-gps/config' && req.method === 'PUT') {
+            const body = await parseJsonBody(req);
+            const curCfg = protrack.getConfig();
+            const rawBase = typeof body.apiBase === 'string' ? body.apiBase.trim() : curCfg.apiBase;
+            const apiBase = (rawBase || 'https://api.protrack365.com').replace(/\/+$/, '');
+            const account = typeof body.account === 'string' ? body.account.trim() : curCfg.account;
+            const enabled = body.enabled !== undefined
+              ? (body.enabled === true || body.enabled === 1 || body.enabled === '1' || body.enabled === 'true')
+              : curCfg.enabled;
+            const newPassword = typeof body.password === 'string' ? body.password.trim() : '';
+
+            if (!account) {
+              return sendError(res, 400, 'Protrack Account Username is required');
+            }
+            if (!newPassword && !curCfg.hasPassword) {
+              return sendError(res, 400, 'Protrack Account Password is required');
+            }
+
+            const upsertSetting = db.prepare(`
+              INSERT INTO settings (key, value, updated_at)
+              VALUES (?, ?, datetime('now', 'localtime'))
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now', 'localtime')
+            `);
+            upsertSetting.run('protrack_api_base', apiBase);
+            upsertSetting.run('protrack_account', account);
+            upsertSetting.run('protrack_enabled', enabled ? '1' : '0');
+            if (newPassword) {
+              upsertSetting.run('protrack_password', newPassword);
+            }
+
+            protrack.invalidateTokenCache();
+            logAudit(auth.id, auth.username, 'UPDATE_PROTRACK_CONFIG', 'settings', 'protrack', `Updated Protrack Bus GPS settings (${account} @ ${apiBase})`, clientIp);
+
+            let connectionOk = null;
+            let connectionMessage = 'Protrack settings saved.';
+            if (body.testConnection !== false && enabled) {
+              try {
+                await protrack.authorize({ forceRefresh: true });
+                protrack.setLastError(null);
+                connectionOk = true;
+                connectionMessage = 'Protrack Open API connected & verified successfully!';
+              } catch (connErr) {
+                protrack.setLastError(connErr.message);
+                connectionOk = false;
+                connectionMessage = `Settings saved, but Protrack connection check reported: ${connErr.message}`;
+              }
+            }
+
+            return sendJson(res, 200, {
+              success: true,
+              config: protrack.getStatusMeta(),
+              connectionOk,
+              message: connectionMessage
+            });
+          }
+
+          if (pathname === '/api/admin/bus-gps/buses' && req.method === 'POST') {
+            const body = await parseJsonBody(req);
+            const busNumber = typeof body.busNumber === 'string' ? body.busNumber.trim() : '';
+            const imei = typeof body.imei === 'string' ? body.imei.trim() : '';
+            const routeName = typeof body.routeName === 'string' ? (body.routeName.trim() || null) : null;
+            const driverName = typeof body.driverName === 'string' ? (body.driverName.trim() || null) : null;
+            const driverPhone = typeof body.driverPhone === 'string' ? (body.driverPhone.trim() || null) : null;
+
+            if (!busNumber || !imei) {
+              return sendError(res, 400, 'Bus Number / Name and GPS Device IMEI are required');
+            }
+            if (!/^[A-Za-z0-9]{8,22}$/.test(imei)) {
+              return sendError(res, 400, 'Please enter a valid 8 to 22 character GPS Device IMEI number (no spaces)');
+            }
+            const dup = db.prepare('SELECT id, bus_number FROM college_buses WHERE lower(imei) = lower(?)').get(imei);
+            if (dup) {
+              return sendError(res, 409, `GPS IMEI '${imei}' is already registered to ${dup.bus_number}`);
+            }
+
+            const ins = db.prepare(`
+              INSERT INTO college_buses (bus_number, route_name, imei, driver_name, driver_phone, is_active)
+              VALUES (?, ?, ?, ?, ?, 1)
+            `).run(busNumber, routeName, imei, driverName, driverPhone);
+            const busId = Number(ins.lastInsertRowid);
+
+            logAudit(auth.id, auth.username, 'ADD_COLLEGE_BUS', 'college_buses', busId, `Registered bus ${busNumber} (IMEI: ${imei})`, clientIp);
+            return sendJson(res, 201, { success: true, id: busId, message: `College Bus '${busNumber}' registered cleanly.` });
+          }
+
+          if (pathname.match(/^\/api\/admin\/bus-gps\/buses\/(\d+)$/) && req.method === 'PUT') {
+            const busId = parseInt(pathname.match(/^\/api\/admin\/bus-gps\/buses\/(\d+)$/)[1], 10);
+            const existing = db.prepare('SELECT * FROM college_buses WHERE id = ?').get(busId);
+            if (!existing) return sendError(res, 404, 'College bus not found');
+
+            const body = await parseJsonBody(req);
+            const busNumber = typeof body.busNumber === 'string' && body.busNumber.trim() ? body.busNumber.trim() : existing.bus_number;
+            const imei = typeof body.imei === 'string' && body.imei.trim() ? body.imei.trim() : existing.imei;
+            const routeName = body.routeName !== undefined ? (String(body.routeName || '').trim() || null) : existing.route_name;
+            const driverName = body.driverName !== undefined ? (String(body.driverName || '').trim() || null) : existing.driver_name;
+            const driverPhone = body.driverPhone !== undefined ? (String(body.driverPhone || '').trim() || null) : existing.driver_phone;
+            const isActive = body.isActive !== undefined && body.isActive !== null
+              ? ((body.isActive === true || body.isActive === 1 || body.isActive === '1') ? 1 : 0)
+              : existing.is_active;
+
+            if (!/^[A-Za-z0-9]{8,22}$/.test(imei)) {
+              return sendError(res, 400, 'Please enter a valid 8 to 22 character GPS Device IMEI number');
+            }
+            const dup = db.prepare('SELECT id FROM college_buses WHERE lower(imei) = lower(?) AND id != ?').get(imei, busId);
+            if (dup) return sendError(res, 409, `GPS IMEI '${imei}' is already assigned to another bus`);
+
+            db.prepare(`
+              UPDATE college_buses
+              SET bus_number = ?, route_name = ?, imei = ?, driver_name = ?, driver_phone = ?, is_active = ?
+              WHERE id = ?
+            `).run(busNumber, routeName, imei, driverName, driverPhone, isActive, busId);
+
+            logAudit(auth.id, auth.username, 'UPDATE_COLLEGE_BUS', 'college_buses', busId, `Updated bus ${busNumber} (IMEI: ${imei})`, clientIp);
+            return sendJson(res, 200, { success: true, message: `Updated College Bus '${busNumber}'.` });
+          }
+
+          if (pathname.match(/^\/api\/admin\/bus-gps\/buses\/(\d+)$/) && req.method === 'DELETE') {
+            const busId = parseInt(pathname.match(/^\/api\/admin\/bus-gps\/buses\/(\d+)$/)[1], 10);
+            const existing = db.prepare('SELECT id, bus_number FROM college_buses WHERE id = ?').get(busId);
+            if (!existing) return sendError(res, 404, 'College bus not found');
+
+            db.prepare('DELETE FROM college_buses WHERE id = ?').run(busId);
+            logAudit(auth.id, auth.username, 'DELETE_COLLEGE_BUS', 'college_buses', busId, `Removed bus ${existing.bus_number}`, clientIp);
+            return sendJson(res, 200, { success: true, message: `Removed '${existing.bus_number}'.` });
+          }
+
+          if (pathname === '/api/admin/bus-gps/sync-devices' && req.method === 'POST') {
+            if (!protrack.getConfig().configured) {
+              return sendError(res, 400, 'Save Protrack Account Username and Password first.');
+            }
+            let remoteDevices = [];
+            try {
+              remoteDevices = await protrack.fetchDeviceList();
+            } catch (syncErr) {
+              protrack.setLastError(syncErr.message);
+              return sendError(res, 502, syncErr.message);
+            }
+
+            let added = 0;
+            const insStmt = db.prepare(`
+              INSERT OR IGNORE INTO college_buses (bus_number, route_name, imei, is_active)
+              VALUES (?, ?, ?, 1)
+            `);
+            for (const dev of remoteDevices) {
+              const r = insStmt.run(dev.busNumber, dev.routeName || null, dev.imei);
+              if (r.changes > 0) added++;
+            }
+
+            logAudit(auth.id, auth.username, 'SYNC_PROTRACK_DEVICES', 'college_buses', added, `Fetched ${remoteDevices.length} Protrack devices (${added} newly added)`, clientIp);
+            return sendJson(res, 200, {
+              success: true,
+              fetched: remoteDevices.length,
+              added,
+              message: `Fetched ${remoteDevices.length} devices from Protrack (${added} new buses added).`
+            });
+          }
         }
       }
 
