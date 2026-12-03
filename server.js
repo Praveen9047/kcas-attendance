@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
-const { db, hashPassword, verifyPassword, logAudit } = require('./db.js');
+const { db, hashPassword, verifyPassword, logAudit, MONTHLY_LEAVE_QUOTAS, getIstMonthKey } = require('./db.js');
 const { createCloudSyncManager } = require('./cloudSync.js');
 const cloudSync = createCloudSyncManager({ db });
 
@@ -83,6 +83,68 @@ function getIstDate(dateObj = new Date()) {
     month: '2-digit',
     day: '2-digit'
   }).format(dateObj);
+}
+
+const MONTHLY_LEAVE_LIMITS = {
+  casual: { quotaCol: 'casual_leave', usedCol: 'used_casual', max: MONTHLY_LEAVE_QUOTAS.casual_leave, label: 'Casual Leave (CL)' },
+  medical: { quotaCol: 'medical_leave', usedCol: 'used_medical', max: MONTHLY_LEAVE_QUOTAS.medical_leave, label: 'Medical Leave (ML)' },
+  on_duty: { quotaCol: 'on_duty', usedCol: 'used_on_duty', max: MONTHLY_LEAVE_QUOTAS.on_duty, label: 'On Duty (OD)' },
+  permission: { quotaCol: 'permissions', usedCol: 'used_permissions', max: MONTHLY_LEAVE_QUOTAS.permissions, label: 'Permission (PER)' }
+};
+
+function getLeaveMonthKey(dateStr = null) {
+  if (dateStr && /^\d{4}-\d{2}/.test(String(dateStr).trim())) {
+    return String(dateStr).trim().substring(0, 7);
+  }
+  return getIstMonthKey();
+}
+
+function syncMonthlyUsedFromRequests(staffId, monthKey) {
+  const rows = db.prepare(`
+    SELECT leave_type, COALESCE(SUM(total_days), 0) as used_days
+    FROM leave_requests
+    WHERE staff_id = ? AND status = 'approved' AND from_date LIKE ?
+    GROUP BY leave_type
+  `).all(staffId, `${monthKey}%`);
+  const usedMap = { casual: 0, medical: 0, on_duty: 0, permission: 0 };
+  for (const r of rows) {
+    if (r.leave_type in usedMap) usedMap[r.leave_type] = Number(r.used_days) || 0;
+  }
+  db.prepare(`
+    UPDATE leave_balances
+    SET used_casual = ?, used_medical = ?, used_on_duty = ?, used_permissions = ?
+    WHERE staff_id = ? AND academic_year = ?
+  `).run(usedMap.casual, usedMap.medical, usedMap.on_duty, usedMap.permission, staffId, monthKey);
+}
+
+function getOrCreateMonthlyLeaveBalance(staffId, monthKey = getLeaveMonthKey()) {
+  let bal = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(staffId, monthKey);
+  if (!bal) {
+    db.prepare(`
+      INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      staffId,
+      monthKey,
+      MONTHLY_LEAVE_QUOTAS.casual_leave,
+      MONTHLY_LEAVE_QUOTAS.medical_leave,
+      MONTHLY_LEAVE_QUOTAS.on_duty,
+      MONTHLY_LEAVE_QUOTAS.permissions
+    );
+    syncMonthlyUsedFromRequests(staffId, monthKey);
+    bal = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(staffId, monthKey);
+  }
+  return bal || {
+    academic_year: monthKey,
+    casual_leave: MONTHLY_LEAVE_QUOTAS.casual_leave,
+    medical_leave: MONTHLY_LEAVE_QUOTAS.medical_leave,
+    on_duty: MONTHLY_LEAVE_QUOTAS.on_duty,
+    permissions: MONTHLY_LEAVE_QUOTAS.permissions,
+    used_casual: 0,
+    used_medical: 0,
+    used_on_duty: 0,
+    used_permissions: 0
+  };
 }
 
 function getIstTime24(dateObj = new Date()) {
@@ -551,15 +613,8 @@ const server = http.createServer(async (req, res) => {
             ORDER BY s.period_number ASC, s.id DESC
           `).all(auth.id, today);
 
-          // Leave Balance for this academic year
-          let leaveBalance = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(auth.id, '2026-2027');
-          if (!leaveBalance) {
-            db.prepare(`
-              INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
-              VALUES (?, '2026-2027', 12, 10, 15, 6)
-            `).run(auth.id);
-            leaveBalance = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(auth.id, '2026-2027');
-          }
+          // Leave Balance for current month (YYYY-MM; resets automatically each month)
+          const leaveBalance = getOrCreateMonthlyLeaveBalance(auth.id, getLeaveMonthKey(today));
 
           // Active approved leave today
           const activeLeaveToday = db.prepare(`
@@ -617,8 +672,8 @@ const server = http.createServer(async (req, res) => {
             subjects,
             myTodayLogs,
             todayCompletedCount: myTodayLogs.length,
-            leaveBalance: leaveBalance || { casual_leave: 12, medical_leave: 10, on_duty: 15, permissions: 6, used_casual: 0, used_medical: 0, used_on_duty: 0, used_permissions: 0 },
-            leave_balances: leaveBalance || { casual_leave: 12, medical_leave: 10, on_duty: 15, permissions: 6, used_casual: 0, used_medical: 0, used_on_duty: 0, used_permissions: 0 },
+            leaveBalance,
+            leave_balances: leaveBalance,
             activeLeaveToday: activeLeaveToday || null,
             active_leave: activeLeaveToday || null,
             unreadNotifCount,
@@ -1495,25 +1550,32 @@ const server = http.createServer(async (req, res) => {
           else if (leaveType.includes('loss')) leaveType = 'loss_of_pay';
 
           const days = parseFloat(totalDays || 1);
-          const year = '2026-2027';
-
-          // Get or create leave balance
-          let bal = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(auth.id, year);
-          if (!bal) {
-            db.prepare(`
-              INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
-              VALUES (?, ?, 12, 10, 15, 6)
-            `).run(auth.id, year);
-            bal = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(auth.id, year);
+          if (!Number.isFinite(days) || days <= 0) {
+            return sendError(res, 400, 'Please enter valid leave duration');
           }
+          const monthKey = getLeaveMonthKey(fromDate);
 
-          // Balance check
-          if (leaveType === 'casual') {
-            const rem = (bal.casual_leave || 12) - (bal.used_casual || 0);
-            if (days > rem) return sendError(res, 400, `Insufficient casual leave balance (${rem} days available)`);
-          } else if (leaveType === 'medical') {
-            const rem = (bal.medical_leave || 10) - (bal.used_medical || 0);
-            if (days > rem) return sendError(res, 400, `Insufficient medical leave balance (${rem} days available)`);
+          // Get or create monthly leave balance for the target month (YYYY-MM)
+          const bal = getOrCreateMonthlyLeaveBalance(auth.id, monthKey);
+
+          // Enforce monthly limits across CL (1), ML (1), OD (2), PER (1) including pending requests
+          const quotaCfg = MONTHLY_LEAVE_LIMITS[leaveType];
+          if (quotaCfg) {
+            const claimedRow = db.prepare(`
+              SELECT COALESCE(SUM(total_days), 0) as claimed
+              FROM leave_requests
+              WHERE staff_id = ? AND leave_type = ? AND status IN ('pending', 'approved') AND from_date LIKE ?
+            `).get(auth.id, leaveType, `${monthKey}%`);
+            const usedOrPending = Math.max(Number(bal[quotaCfg.usedCol] || 0), Number(claimedRow?.claimed || 0));
+            const limit = Number(bal[quotaCfg.quotaCol] ?? quotaCfg.max);
+            const rem = Math.max(0, limit - usedOrPending);
+            if (days > rem) {
+              return sendError(
+                res,
+                400,
+                `Monthly ${quotaCfg.label} limit is ${limit} per month (${rem} remaining for ${monthKey}). Please use Loss of Pay (LOP) if needed.`
+              );
+            }
           }
 
           const ins = db.prepare(`
@@ -1548,15 +1610,7 @@ const server = http.createServer(async (req, res) => {
             ORDER BY lr.id DESC
           `).all(auth.id);
 
-          const year = '2026-2027';
-          let balance = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(auth.id, year);
-          if (!balance) {
-            db.prepare(`
-              INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
-              VALUES (?, ?, 12, 10, 15, 6)
-            `).run(auth.id, year);
-            balance = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(auth.id, year);
-          }
+          const balance = getOrCreateMonthlyLeaveBalance(auth.id);
 
           return sendJson(res, 200, { success: true, leaves, balance });
         }
@@ -1626,17 +1680,11 @@ const server = http.createServer(async (req, res) => {
             WHERE id = ?
           `).run(action, auth.id, auth.name, now, remarks || '', leaveId);
 
-          // If approved, deduct from leave_balances
+          // If approved, synchronize monthly used leave balances accurately
           if (action === 'approved') {
-            const year = '2026-2027';
-            const col = reqRow.leave_type === 'casual' ? 'used_casual' :
-                        (reqRow.leave_type === 'medical' ? 'used_medical' :
-                        (reqRow.leave_type === 'on_duty' ? 'used_on_duty' : 'used_permissions'));
-            db.prepare(`
-              UPDATE leave_balances
-              SET ${col} = ${col} + ?
-              WHERE staff_id = ? AND academic_year = ?
-            `).run(reqRow.total_days, reqRow.staff_id, year);
+            const periodKey = getLeaveMonthKey(reqRow.from_date);
+            getOrCreateMonthlyLeaveBalance(reqRow.staff_id, periodKey);
+            syncMonthlyUsedFromRequests(reqRow.staff_id, periodKey);
           }
 
           // Notify applicant (Staff or HOD)
@@ -2194,10 +2242,7 @@ const server = http.createServer(async (req, res) => {
 
           const newUserId = Number(resInsert.lastInsertRowid);
           if (TEACHING_ROLES.includes(role)) {
-            db.prepare(`
-              INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
-              VALUES (?, '2026-2027', 12, 10, 15, 6)
-            `).run(newUserId);
+            getOrCreateMonthlyLeaveBalance(newUserId);
           }
 
           logAudit(auth.id, auth.username, 'CREATE_USER', 'users', newUserId, `Created ${role} account: ${username}`, clientIp);
@@ -2290,10 +2335,7 @@ const server = http.createServer(async (req, res) => {
           db.prepare(updateQuery).run(...params);
 
           if (TEACHING_ROLES.includes(nextRole)) {
-            db.prepare(`
-              INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
-              VALUES (?, '2026-2027', 12, 10, 15, 6)
-            `).run(targetUserId);
+            getOrCreateMonthlyLeaveBalance(targetUserId);
           }
 
           logAudit(auth.id, auth.username, 'UPDATE_USER', 'users', targetUserId, `Updated ${nextRole} profile details for ${nextUsername}`, clientIp);

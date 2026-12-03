@@ -6,6 +6,22 @@ const fs = require('node:fs');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'kcas_attendance.db');
 
+// Official Monthly Leave Quotas (Reset automatically per calendar month YYYY-MM)
+const MONTHLY_LEAVE_QUOTAS = {
+  casual_leave: 1,
+  medical_leave: 1,
+  on_duty: 2,
+  permissions: 1
+};
+
+function getIstMonthKey() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit'
+  }).format(new Date());
+}
+
 // Ensure data folder exists
 const dataDir = path.dirname(DB_PATH);
 if (!fs.existsSync(dataDir)) {
@@ -266,11 +282,11 @@ function runMigrations() {
       CREATE TABLE IF NOT EXISTS leave_balances (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         staff_id INTEGER NOT NULL,
-        academic_year TEXT NOT NULL DEFAULT '2026-2027',
-        casual_leave REAL DEFAULT 12,
-        medical_leave REAL DEFAULT 10,
-        on_duty REAL DEFAULT 15,
-        permissions REAL DEFAULT 6,
+        academic_year TEXT NOT NULL DEFAULT '2026-12',
+        casual_leave REAL DEFAULT 1,
+        medical_leave REAL DEFAULT 1,
+        on_duty REAL DEFAULT 2,
+        permissions REAL DEFAULT 1,
         used_casual REAL DEFAULT 0,
         used_medical REAL DEFAULT 0,
         used_on_duty REAL DEFAULT 0,
@@ -398,7 +414,19 @@ function runMigrations() {
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('campus_latitude', '10.730227', 'KCAS campus latitude')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('campus_longitude', '78.222307', 'KCAS campus longitude')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('campus_radius_meters', '100', 'Strict campus geofence boundary radius (100 meters)')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.4', 'Current production application release version')").run();
+    // Normalize any legacy yearly default leave_balances rows (12/10/15/6) to monthly limits (1/1/2/1)
+    db.prepare(`
+      UPDATE leave_balances
+      SET casual_leave = ?, medical_leave = ?, on_duty = ?, permissions = ?
+      WHERE casual_leave = 12 AND medical_leave = 10 AND on_duty = 15 AND permissions = 6
+    `).run(
+      MONTHLY_LEAVE_QUOTAS.casual_leave,
+      MONTHLY_LEAVE_QUOTAS.medical_leave,
+      MONTHLY_LEAVE_QUOTAS.on_duty,
+      MONTHLY_LEAVE_QUOTAS.permissions
+    );
+
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.9', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:10', 'Morning check-in on-time cutoff (10:10 AM)')").run();
@@ -718,9 +746,10 @@ function ensureDummyStaffAndHod() {
 
     const csDept = db.prepare("SELECT id FROM departments WHERE code = 'CS'").get();
     const deptId = csDept ? csDept.id : null;
+    const currentMonthKey = getIstMonthKey();
     const insertBal = db.prepare(`
       INSERT OR IGNORE INTO leave_balances (staff_id, academic_year, casual_leave, medical_leave, on_duty, permissions)
-      VALUES (?, '2026-2027', 12, 10, 15, 6)
+      VALUES (?, ?, ?, ?, ?, ?)
     `);
 
     if (!existingHod) {
@@ -729,7 +758,14 @@ function ensureDummyStaffAndHod() {
         INSERT INTO users (username, password_hash, salt, role, full_name, email, phone, department_id, designation, is_active)
         VALUES ('hod_cs', ?, ?, 'hod', 'Dr. K. Ramesh (HOD - Computer Science)', 'hod.cs@kcas.edu.in', '9842411002', ?, 'Associate Professor & HOD', 1)
       `).run(hodAuth.hash, hodAuth.salt, deptId);
-      insertBal.run(Number(hIns.lastInsertRowid));
+      insertBal.run(
+        Number(hIns.lastInsertRowid),
+        currentMonthKey,
+        MONTHLY_LEAVE_QUOTAS.casual_leave,
+        MONTHLY_LEAVE_QUOTAS.medical_leave,
+        MONTHLY_LEAVE_QUOTAS.on_duty,
+        MONTHLY_LEAVE_QUOTAS.permissions
+      );
     }
 
     if (!existingStaff) {
@@ -738,7 +774,14 @@ function ensureDummyStaffAndHod() {
         INSERT INTO users (username, password_hash, salt, role, full_name, email, phone, department_id, designation, is_active)
         VALUES ('staff_cs', ?, ?, 'staff', 'Prof. S. Priya (Assistant Professor)', 'staff.cs@kcas.edu.in', '9842411003', ?, 'Assistant Professor', 1)
       `).run(staffAuth.hash, staffAuth.salt, deptId);
-      insertBal.run(Number(sIns.lastInsertRowid));
+      insertBal.run(
+        Number(sIns.lastInsertRowid),
+        currentMonthKey,
+        MONTHLY_LEAVE_QUOTAS.casual_leave,
+        MONTHLY_LEAVE_QUOTAS.medical_leave,
+        MONTHLY_LEAVE_QUOTAS.on_duty,
+        MONTHLY_LEAVE_QUOTAS.permissions
+      );
     }
   } catch (err) {
     console.error('Error in ensureDummyStaffAndHod:', err);
@@ -757,5 +800,7 @@ module.exports = {
   db,
   hashPassword,
   verifyPassword,
-  logAudit
+  logAudit,
+  MONTHLY_LEAVE_QUOTAS,
+  getIstMonthKey
 };

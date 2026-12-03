@@ -719,14 +719,15 @@ const App = {
 
   renderLeaveBalancesCard(prefix, lb, activeLeave) {
     if (lb) {
+      this.currentLeaveBalance = lb;
       const cl = document.getElementById(`${prefix}LeaveCL`);
       const ml = document.getElementById(`${prefix}LeaveML`);
       const od = document.getElementById(`${prefix}LeaveOD`);
       const per = document.getElementById(`${prefix}LeavePER`);
-      if (cl) cl.textContent = Math.max(0, (lb.casual_leave ?? 12) - (lb.used_casual ?? 0));
-      if (ml) ml.textContent = Math.max(0, (lb.medical_leave ?? 10) - (lb.used_medical ?? 0));
-      if (od) od.textContent = Math.max(0, (lb.on_duty ?? 15) - (lb.used_on_duty ?? 0));
-      if (per) per.textContent = Math.max(0, (lb.permissions ?? 6) - (lb.used_permissions ?? 0));
+      if (cl) cl.textContent = Math.max(0, (lb.casual_leave ?? 1) - (lb.used_casual ?? 0));
+      if (ml) ml.textContent = Math.max(0, (lb.medical_leave ?? 1) - (lb.used_medical ?? 0));
+      if (od) od.textContent = Math.max(0, (lb.on_duty ?? 2) - (lb.used_on_duty ?? 0));
+      if (per) per.textContent = Math.max(0, (lb.permissions ?? 1) - (lb.used_permissions ?? 0));
     }
 
     const activeLeaveBanner = document.getElementById(`${prefix}ActiveLeaveBanner`);
@@ -2365,9 +2366,31 @@ const App = {
   // -------------------------------------------------------------
   // Leave Management (Apply & Review)
   // -------------------------------------------------------------
-  openApplyLeaveModal() {
+  async openApplyLeaveModal() {
     const modal = document.getElementById('applyLeaveModal');
     if (modal) modal.style.display = 'flex';
+    let lb = this.currentLeaveBalance;
+    if (!lb) {
+      try {
+        const res = await API.getMyLeaves();
+        if (res && res.balance) {
+          lb = res.balance;
+          this.currentLeaveBalance = lb;
+        }
+      } catch (e) {}
+    }
+    const banner = document.getElementById('applyLeaveQuotaBanner');
+    if (banner) {
+      const clMax = lb?.casual_leave ?? 1;
+      const mlMax = lb?.medical_leave ?? 1;
+      const odMax = lb?.on_duty ?? 2;
+      const perMax = lb?.permissions ?? 1;
+      const clRem = Math.max(0, clMax - (lb?.used_casual ?? 0));
+      const mlRem = Math.max(0, mlMax - (lb?.used_medical ?? 0));
+      const odRem = Math.max(0, odMax - (lb?.used_on_duty ?? 0));
+      const perRem = Math.max(0, perMax - (lb?.used_permissions ?? 0));
+      banner.textContent = `This Month Remaining: CL ${clRem}/${clMax} • ML ${mlRem}/${mlMax} • OD ${odRem}/${odMax} • Permission ${perRem}/${perMax}`;
+    }
   },
 
   closeApplyLeaveModal() {
