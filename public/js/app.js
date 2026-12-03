@@ -3369,6 +3369,7 @@ const App = {
           ${s.lastError ? `<div style="color:#DC2626; margin-top:2px;"><strong>Sync Note:</strong> ${this.escapeHtml(s.lastError)}</div>` : ''}
         </div>
       `;
+      this.renderWeeklyBackupStatus(s.weekly);
     } catch (err) {
       if (badge) {
         badge.className = 'status-badge status-absent';
@@ -3424,6 +3425,115 @@ const App = {
       }
     };
     reader.readAsText(file);
+  },
+
+  renderWeeklyBackupStatus(weekly) {
+    const w = weekly || {};
+    const badge = document.getElementById('weeklyBackupStatusBadge');
+    const toggle = document.getElementById('weeklyBackupEnabledCheckbox');
+    const box = document.getElementById('weeklyBackupDetailsBox');
+    const restoreBtn = document.getElementById('restoreWeeklyBackupBtn');
+    const enabled = w.enabled !== false;
+
+    if (badge) {
+      badge.className = `status-badge ${enabled ? 'status-present' : 'status-pending'}`;
+      badge.textContent = enabled ? '⏰ EVERY SUNDAY ON' : '⏸️ PAUSED';
+    }
+    if (toggle) toggle.checked = enabled;
+    if (restoreBtn) restoreBtn.style.display = w.hasWeeklySnapshot ? 'inline-flex' : 'none';
+    if (!box) return;
+
+    const sum = w.lastSummary;
+    const sumText = sum
+      ? `${sum.users ?? 0} accounts • ${sum.staffAttendance ?? 0} check-ins • ${sum.dutyLogs ?? 0} duties`
+      : 'No weekly snapshot recorded yet';
+    const modeLabels = {
+      sunday_auto: 'Automatic Sunday Run',
+      sunday_catchup: 'Sunday Catch-Up Run',
+      manual_weekly: 'Manual Weekly Snapshot'
+    };
+
+    box.innerHTML = `
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:8px;">
+        <div><strong>Schedule:</strong> Every Sunday (IST)</div>
+        <div><strong>Next Scheduled Sunday:</strong> ${this.escapeHtml(w.nextSunday || 'Next Sunday')}</div>
+        <div><strong>Last Sunday Backup:</strong> ${this.escapeHtml(w.lastSunday || 'Upcoming Sunday')}</div>
+        <div><strong>Last Trigger Mode:</strong> ${this.escapeHtml(modeLabels[w.lastMode] || 'Waiting for Sunday')}</div>
+      </div>
+      <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #CBD5E1; font-size:11.5px; color:#475569;">
+        <div><strong>Saved Archive:</strong> ${this.escapeHtml(sumText)}</div>
+        ${w.lastAt ? `<div><strong>Last Saved Timestamp:</strong> ${this.escapeHtml(w.lastAt)}</div>` : ''}
+        <div><strong>Cloud File:</strong> Secret GitHub Gist (<code>kcas_weekly_sunday_backup.json.gz.b64</code>)</div>
+      </div>
+    `;
+  },
+
+  async toggleWeeklyBackup(enabled) {
+    try {
+      const res = await API.toggleWeeklyBackup(enabled);
+      this.showToast(res.message, 'success');
+      if (res.weekly) this.renderWeeklyBackupStatus(res.weekly);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+      await this.loadCloudBackupStatus();
+    }
+  },
+
+  async runWeeklyBackupNow() {
+    const btn = document.getElementById('runWeeklyBackupBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.runWeeklyBackupNow();
+      this.showToast(res.message || 'Weekly Sunday backup saved!', 'success');
+      await this.loadCloudBackupStatus();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async downloadWeeklyBackup() {
+    try {
+      const res = await fetch('/api/admin/backup/weekly/download', {
+        headers: { Authorization: `Bearer ${API.getToken()}` }
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'No Sunday weekly backup snapshot available yet.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const disp = res.headers.get('Content-Disposition') || '';
+      const fnMatch = disp.match(/filename="([^"]+)"/);
+      a.href = url;
+      a.download = fnMatch ? fnMatch[1] : `kcas_weekly_sunday_backup.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.showToast('Weekly Sunday backup (.json) downloaded!', 'success');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async restoreWeeklyBackupNow() {
+    if (!confirm('Restore database from the latest Weekly Sunday Backup snapshot? Any changes after last Sunday will be replaced.')) {
+      return;
+    }
+    const btn = document.getElementById('restoreWeeklyBackupBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.restoreWeeklyBackup();
+      this.showToast(res.message || 'Weekly Sunday snapshot restored!', 'success');
+      await Promise.all([this.loadAdminDashboard(), this.loadCloudBackupStatus()]);
+    } catch (err) {
+      this.showToast('Restore failed: ' + err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   },
 
   async triggerManualCloudSync() {

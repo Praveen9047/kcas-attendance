@@ -442,6 +442,27 @@ const API = {
       method: 'POST',
       body: JSON.stringify({})
     });
+  },
+
+  async toggleWeeklyBackup(enabled) {
+    return this.request('/api/admin/backup/weekly/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: Boolean(enabled) })
+    });
+  },
+
+  async runWeeklyBackupNow() {
+    return this.request('/api/admin/backup/weekly/run', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+  },
+
+  async restoreWeeklyBackup() {
+    return this.request('/api/admin/backup/weekly/restore', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
   }
 };
 

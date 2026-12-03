@@ -1,11 +1,43 @@
 'use strict';
 
-// cloudSync.js - Automatic Secret GitHub Gist Cloud Sync & Full Backup/Restore for KCAS Attendance
+// cloudSync.js - Automatic Secret GitHub Gist Cloud Sync, Weekly Sunday Archive & Full Backup/Restore
+const fs = require('node:fs');
+const path = require('node:path');
 const zlib = require('node:zlib');
 
 const GIST_FILENAME = 'kcas_attendance_cloud_sync.json.gz.b64';
 const GIST_META_FILENAME = 'kcas_sync_meta.json';
 const GIST_DESCRIPTION = 'KCAS_ATTENDANCE_CLOUD_BACKUP_DO_NOT_DELETE';
+const WEEKLY_GIST_FILENAME = 'kcas_weekly_sunday_backup.json.gz.b64';
+const WEEKLY_GIST_META_FILENAME = 'kcas_weekly_sunday_meta.json';
+
+function getIstDayInfo(nowDate = new Date()) {
+  const dateStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(nowDate);
+  const weekdayShort = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short'
+  }).format(nowDate);
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dowMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const dow = dowMap[weekdayShort] ?? 0;
+
+  const utcMidnight = new Date(Date.UTC(y, m - 1, d));
+  const lastSun = new Date(utcMidnight);
+  lastSun.setUTCDate(lastSun.getUTCDate() - dow);
+  const currentWeekSunday = lastSun.toISOString().slice(0, 10);
+
+  const daysUntilNextSun = dow === 0 ? 7 : (7 - dow);
+  const nextSun = new Date(utcMidnight);
+  nextSun.setUTCDate(nextSun.getUTCDate() + daysUntilNextSun);
+  const nextSunday = nextSun.toISOString().slice(0, 10);
+
+  return { dateStr, dow, isSunday: dow === 0, currentWeekSunday, nextSunday };
+}
 
 // Ordered parent -> child for clean foreign-key restoration
 const BACKUP_TABLES = [
@@ -29,7 +61,7 @@ const BACKUP_TABLES = [
   'audit_logs'
 ];
 
-function createCloudSyncManager({ db }) {
+function createCloudSyncManager({ db, weeklyDir = path.join(__dirname, 'data', 'weekly_backups') }) {
   const getToken = () => (process.env.GITHUB_SYNC_TOKEN || '').trim();
   const getExplicitGistId = () => (process.env.GITHUB_SYNC_GIST_ID || '').trim();
   const getApiBase = () => (process.env.GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
@@ -37,6 +69,7 @@ function createCloudSyncManager({ db }) {
   const state = {
     bootComplete: false,
     syncing: false,
+    weeklyRunning: false,
     gistId: getExplicitGistId() || null,
     lastSyncAt: null,
     lastRestoreAt: null,
@@ -46,7 +79,27 @@ function createCloudSyncManager({ db }) {
   };
 
   let syncTimer = null;
+  let weeklyTimer = null;
   let pendingReason = null;
+
+  function getSettingValue(key, fallback = '') {
+    try {
+      const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+      return row && row.value != null ? String(row.value) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function setSettingValue(key, value, description = '') {
+    db.prepare(`
+      INSERT INTO settings (key, value, description, updated_at)
+      VALUES (?, ?, ?, datetime('now', 'localtime'))
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = datetime('now', 'localtime')
+    `).run(key, String(value), description || key);
+  }
 
   function getTableColumns(tableName) {
     return db.prepare(`PRAGMA table_info(${tableName})`).all().map(c => c.name);
@@ -112,6 +165,10 @@ function createCloudSyncManager({ db }) {
       throw new Error('Backup does not contain an active administrator account.');
     }
 
+    const existingWeeklySettings = db.prepare(`
+      SELECT key, value, description FROM settings WHERE key LIKE 'weekly_backup_%'
+    `).all();
+
     db.exec('PRAGMA foreign_keys = OFF;');
     try {
       db.exec('BEGIN TRANSACTION;');
@@ -151,6 +208,18 @@ function createCloudSyncManager({ db }) {
       // Upgrade legacy default campus placeholder coordinates if present in old backups
       db.prepare("UPDATE settings SET value = '10.730227' WHERE key = 'campus_latitude' AND value = '10.9234'").run();
       db.prepare("UPDATE settings SET value = '78.222307' WHERE key = 'campus_longitude' AND value = '78.0772'").run();
+
+      // Preserve current weekly schedule metadata if restoring an older pre-weekly snapshot
+      const hasWeeklyInSnap = db.prepare("SELECT value FROM settings WHERE key = 'weekly_backup_last_sunday'").get();
+      if (!hasWeeklyInSnap && existingWeeklySettings.length > 0) {
+        const restoreSettingStmt = db.prepare(`
+          INSERT OR REPLACE INTO settings (key, value, description, updated_at)
+          VALUES (?, ?, ?, datetime('now', 'localtime'))
+        `);
+        for (const ws of existingWeeklySettings) {
+          restoreSettingStmt.run(ws.key, ws.value, ws.description || ws.key);
+        }
+      }
 
       db.exec('COMMIT;');
     } catch (err) {
@@ -220,9 +289,9 @@ function createCloudSyncManager({ db }) {
     return fullRes.json();
   }
 
-  async function readSnapshotFromGist(gist) {
-    if (!gist || !gist.files || !gist.files[GIST_FILENAME]) return null;
-    const fileObj = gist.files[GIST_FILENAME];
+  async function readSnapshotFromGist(gist, filename = GIST_FILENAME) {
+    if (!gist || !gist.files || !gist.files[filename]) return null;
+    const fileObj = gist.files[filename];
     let rawContent = fileObj.content || '';
     if (fileObj.truncated && fileObj.raw_url) {
       const rawRes = await githubFetch(fileObj.raw_url);
@@ -235,6 +304,28 @@ function createCloudSyncManager({ db }) {
       ? trimmed
       : zlib.gunzipSync(Buffer.from(trimmed, 'base64')).toString('utf8');
     return JSON.parse(jsonStr);
+  }
+
+  async function upsertGistFiles(filesPayload) {
+    if (!state.gistId) {
+      await resolveExistingGist().catch(() => null);
+    }
+    if (state.gistId) {
+      await githubFetch(`/gists/${state.gistId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: GIST_DESCRIPTION, files: filesPayload })
+      });
+    } else {
+      const createRes = await githubFetch('/gists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: GIST_DESCRIPTION, public: false, files: filesPayload })
+      });
+      const created = await createRes.json();
+      state.gistId = created.id;
+    }
+    return state.gistId;
   }
 
   function shouldRestoreCloudSnapshot(cloudSnapshot) {
@@ -328,33 +419,12 @@ function createCloudSyncManager({ db }) {
         summary: snapshot.summary
       }, null, 2);
 
-      const payload = {
-        description: GIST_DESCRIPTION,
-        files: {
-          [GIST_FILENAME]: { content: compressedB64 },
-          [GIST_META_FILENAME]: { content: metaJson }
-        }
+      const filesPayload = {
+        [GIST_FILENAME]: { content: compressedB64 },
+        [GIST_META_FILENAME]: { content: metaJson }
       };
 
-      if (!state.gistId) {
-        await resolveExistingGist().catch(() => null);
-      }
-
-      if (state.gistId) {
-        await githubFetch(`/gists/${state.gistId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } else {
-        const createRes = await githubFetch('/gists', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...payload, public: false })
-        });
-        const created = await createRes.json();
-        state.gistId = created.id;
-      }
+      await upsertGistFiles(filesPayload);
 
       state.lastSyncAt = new Date().toISOString();
       state.lastReason = reason;
@@ -383,6 +453,189 @@ function createCloudSyncManager({ db }) {
     if (typeof syncTimer.unref === 'function') syncTimer.unref();
   }
 
+  function saveLocalWeeklySnapshot(sundayDate, snapshot) {
+    if (!fs.existsSync(weeklyDir)) {
+      fs.mkdirSync(weeklyDir, { recursive: true });
+    }
+    const fileName = `kcas_weekly_sunday_${sundayDate}.json`;
+    const targetPath = path.join(weeklyDir, fileName);
+    fs.writeFileSync(targetPath, JSON.stringify(snapshot, null, 2), 'utf8');
+
+    // Keep latest 4 weekly snapshots locally so disk usage stays tiny
+    const allFiles = fs.readdirSync(weeklyDir)
+      .filter(f => /^kcas_weekly_sunday_\d{4}-\d{2}-\d{2}\.json$/.test(f))
+      .sort();
+    while (allFiles.length > 4) {
+      const oldest = allFiles.shift();
+      try { fs.unlinkSync(path.join(weeklyDir, oldest)); } catch {}
+    }
+    return targetPath;
+  }
+
+  function getLatestLocalWeeklyFile() {
+    try {
+      if (!fs.existsSync(weeklyDir)) return null;
+      const files = fs.readdirSync(weeklyDir)
+        .filter(f => /^kcas_weekly_sunday_\d{4}-\d{2}-\d{2}\.json$/.test(f))
+        .sort();
+      if (files.length === 0) return null;
+      return path.join(weeklyDir, files[files.length - 1]);
+    } catch {
+      return null;
+    }
+  }
+
+  async function runWeeklySundayBackup({ mode = 'sunday_auto', sundayDate = null, nowDate = new Date() } = {}) {
+    if (state.weeklyRunning) {
+      return { ok: false, reason: 'Weekly backup already running' };
+    }
+    state.weeklyRunning = true;
+    try {
+      const dayInfo = getIstDayInfo(nowDate);
+      const targetSunday = sundayDate || dayInfo.currentWeekSunday;
+      const runAt = nowDate.toISOString();
+      const summaryNow = getLocalSummary();
+
+      setSettingValue('weekly_backup_last_sunday', targetSunday, 'Latest weekly Sunday backup week key');
+      setSettingValue('weekly_backup_last_at', runAt, 'Timestamp of latest weekly Sunday backup');
+      setSettingValue('weekly_backup_last_mode', mode, 'Trigger mode of latest weekly Sunday backup');
+      setSettingValue('weekly_backup_last_summary', JSON.stringify(summaryNow), 'Summary of latest weekly Sunday backup');
+
+      const snapshot = createBackupSnapshot();
+      snapshot.exportedAt = runAt;
+      snapshot.backupType = 'weekly_sunday';
+      snapshot.weeklySundayDate = targetSunday;
+      snapshot.weeklyMode = mode;
+
+      const localPath = saveLocalWeeklySnapshot(targetSunday, snapshot);
+
+      let cloudSynced = false;
+      let cloudError = null;
+      if (getToken()) {
+        try {
+          const compressedB64 = zlib.gzipSync(JSON.stringify(snapshot), { level: 6 }).toString('base64');
+          const metaJson = JSON.stringify({
+            sundayDate: targetSunday,
+            savedAt: snapshot.exportedAt,
+            mode,
+            summary: snapshot.summary
+          }, null, 2);
+          await upsertGistFiles({
+            [WEEKLY_GIST_FILENAME]: { content: compressedB64 },
+            [WEEKLY_GIST_META_FILENAME]: { content: metaJson }
+          });
+          cloudSynced = true;
+        } catch (err) {
+          cloudError = err.message;
+        }
+      }
+
+      // Keep main real-time cloud backup aligned with updated weekly settings
+      if (cloudSynced) {
+        scheduleCloudPush(`weekly_${mode}`);
+      }
+
+      console.log(`[WeeklyBackup] Saved Sunday weekly snapshot (${targetSunday}, mode=${mode}, cloudSynced=${cloudSynced}).`);
+      return {
+        ok: true,
+        sundayDate: targetSunday,
+        savedAt: runAt,
+        mode,
+        summary: snapshot.summary,
+        localFile: path.basename(localPath),
+        cloudSynced,
+        cloudError
+      };
+    } finally {
+      state.weeklyRunning = false;
+    }
+  }
+
+  async function checkAndRunWeeklyBackupIfDue(nowDate = new Date()) {
+    const enabled = getSettingValue('weekly_backup_enabled', '1') !== '0';
+    if (!enabled) return { ran: false, reason: 'disabled' };
+
+    const dayInfo = getIstDayInfo(nowDate);
+    let baseline = getSettingValue('weekly_backup_installed_date', '');
+    if (!baseline) {
+      baseline = dayInfo.dateStr;
+      setSettingValue('weekly_backup_installed_date', baseline, 'Install date baseline for weekly Sunday backup');
+    }
+
+    const lastSunday = getSettingValue('weekly_backup_last_sunday', '');
+    if (lastSunday === dayInfo.currentWeekSunday) {
+      return { ran: false, reason: 'already_backed_up_for_week', sundayDate: dayInfo.currentWeekSunday };
+    }
+
+    // Run immediately on Sunday OR as catch-up if server was asleep all day Sunday after install baseline
+    if (dayInfo.isSunday) {
+      const result = await runWeeklySundayBackup({ mode: 'sunday_auto', sundayDate: dayInfo.dateStr, nowDate });
+      return { ran: true, ...result };
+    }
+
+    if (dayInfo.currentWeekSunday >= baseline && (!lastSunday || lastSunday < dayInfo.currentWeekSunday)) {
+      const result = await runWeeklySundayBackup({ mode: 'sunday_catchup', sundayDate: dayInfo.currentWeekSunday, nowDate });
+      return { ran: true, ...result };
+    }
+
+    return { ran: false, reason: 'waiting_for_sunday', nextSunday: dayInfo.nextSunday };
+  }
+
+  async function loadLatestWeeklySnapshot() {
+    const localFile = getLatestLocalWeeklyFile();
+    if (localFile && fs.existsSync(localFile)) {
+      const snapshot = JSON.parse(fs.readFileSync(localFile, 'utf8'));
+      return { source: 'local', fileName: path.basename(localFile), snapshot };
+    }
+    if (getToken()) {
+      const gist = await resolveExistingGist();
+      const snapshot = await readSnapshotFromGist(gist, WEEKLY_GIST_FILENAME);
+      if (snapshot) {
+        const sundayDate = snapshot.weeklySundayDate || getIstDayInfo().currentWeekSunday;
+        const savedPath = saveLocalWeeklySnapshot(sundayDate, snapshot);
+        return { source: 'cloud_gist', fileName: path.basename(savedPath), snapshot };
+      }
+    }
+    return null;
+  }
+
+  function startWeeklyBackupScheduler(intervalMs = 15 * 60 * 1000) {
+    if (weeklyTimer) clearInterval(weeklyTimer);
+    weeklyTimer = setInterval(() => {
+      checkAndRunWeeklyBackupIfDue().catch(() => {});
+    }, intervalMs);
+    if (typeof weeklyTimer.unref === 'function') weeklyTimer.unref();
+    return weeklyTimer;
+  }
+
+  function getWeeklyStatus(nowDate = new Date()) {
+    const dayInfo = getIstDayInfo(nowDate);
+    const enabled = getSettingValue('weekly_backup_enabled', '1') !== '0';
+    const lastSunday = getSettingValue('weekly_backup_last_sunday', '') || null;
+    const lastAt = getSettingValue('weekly_backup_last_at', '') || null;
+    const lastMode = getSettingValue('weekly_backup_last_mode', '') || null;
+    let lastSummary = null;
+    try {
+      const raw = getSettingValue('weekly_backup_last_summary', '');
+      if (raw) lastSummary = JSON.parse(raw);
+    } catch {}
+    const localFile = getLatestLocalWeeklyFile();
+
+    return {
+      enabled,
+      dayOfWeek: 'Sunday',
+      isSundayToday: dayInfo.isSunday,
+      todayIst: dayInfo.dateStr,
+      nextSunday: (dayInfo.isSunday && lastSunday !== dayInfo.dateStr) ? dayInfo.dateStr : dayInfo.nextSunday,
+      lastSunday,
+      lastAt,
+      lastMode,
+      lastSummary,
+      hasWeeklySnapshot: Boolean(localFile || lastAt),
+      localFileName: localFile ? path.basename(localFile) : null
+    };
+  }
+
   function getStatus() {
     return {
       configured: Boolean(getToken()),
@@ -394,7 +647,8 @@ function createCloudSyncManager({ db }) {
       lastRestoreAt: state.lastRestoreAt,
       lastError: state.lastError,
       lastReason: state.lastReason,
-      localSummary: getLocalSummary()
+      localSummary: getLocalSummary(),
+      weekly: getWeeklyStatus()
     };
   }
 
@@ -405,6 +659,12 @@ function createCloudSyncManager({ db }) {
     bootstrapCloudSync,
     pushCloudBackup,
     scheduleCloudPush,
+    runWeeklySundayBackup,
+    checkAndRunWeeklyBackupIfDue,
+    loadLatestWeeklySnapshot,
+    startWeeklyBackupScheduler,
+    getWeeklyStatus,
+    getIstDayInfo,
     getStatus,
     getLocalSummary
   };

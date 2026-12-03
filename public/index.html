@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.12">
+  <link rel="stylesheet" href="css/style.css?v=1.2.13">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -1521,6 +1521,38 @@
               3. After Render saves &amp; restarts, every user/attendance/duty change auto-saves to a Secret GitHub Gist and auto-restores on boot!
             </div>
           </div>
+
+          <!-- Weekly Sunday Automatic Backup Archive Card -->
+          <div id="weeklyBackupCard" class="card" style="margin-top:16px; border:1.5px solid #FECDD3;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C; font-weight:800;">🗓️ Weekly Sunday Automatic Backup</h3>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">Automatically captures a dedicated weekly restore snapshot every Sunday (with Monday catch-up if server was asleep).</p>
+              </div>
+              <span id="weeklyBackupStatusBadge" class="status-badge status-present">⏰ EVERY SUNDAY ON</span>
+            </div>
+
+            <label style="display:flex; align-items:center; gap:10px; cursor:pointer; background:#FEF2F2; border:1px solid #FECDD3; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:13px; font-weight:700; color:#0F172A;">
+              <input type="checkbox" id="weeklyBackupEnabledCheckbox" checked style="width:18px; height:18px; accent-color:#B91C1C;" onchange="App.toggleWeeklyBackup(this.checked)">
+              <span>Auto-save Weekly Backup every Sunday (IST)</span>
+            </label>
+
+            <div id="weeklyBackupDetailsBox" style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; font-size:12.5px; margin-bottom:14px;">
+              Loading weekly Sunday schedule...
+            </div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button type="button" id="runWeeklyBackupBtn" class="btn btn-primary btn-sm" onclick="App.runWeeklyBackupNow()">
+                <span>🗓️ Run Weekly Backup Now</span>
+              </button>
+              <button type="button" id="downloadWeeklyBackupBtn" class="btn btn-outline btn-sm" onclick="App.downloadWeeklyBackup()">
+                <span>⬇️ Download Sunday Backup</span>
+              </button>
+              <button type="button" id="restoreWeeklyBackupBtn" class="btn btn-light btn-sm" style="display:none;" onclick="App.restoreWeeklyBackupNow()">
+                <span>♻️ Restore Last Sunday Snapshot</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- ADMIN SUB-TAB 8: BROADCAST NOTIFICATIONS -->
@@ -1706,7 +1738,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.12
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.13
         </div>
       </div>
 
@@ -2257,8 +2289,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.12" defer></script>
-  <script src="js/api.js?v=1.2.12" defer></script>
-  <script src="js/app.js?v=1.2.12" defer></script>
+  <script src="js/charts.js?v=1.2.13" defer></script>
+  <script src="js/api.js?v=1.2.13" defer></script>
+  <script src="js/app.js?v=1.2.13" defer></script>
 </body>
 </html>

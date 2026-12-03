@@ -6,7 +6,8 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { db, hashPassword, verifyPassword, logAudit, MONTHLY_LEAVE_QUOTAS, getIstMonthKey } = require('./db.js');
 const { createCloudSyncManager } = require('./cloudSync.js');
-const cloudSync = createCloudSyncManager({ db });
+const weeklyBackupDir = path.join(path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'kcas_attendance.db')), 'weekly_backups');
+const cloudSync = createCloudSyncManager({ db, weeklyDir: weeklyBackupDir });
 
 // Pre-flight safeguard: Ensure photo_url and required columns exist
 try {
@@ -427,9 +428,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // Fast Health Check / Warm-up Endpoint
+      // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.1.1', timestamp: Date.now() });
+        cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.13', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -3063,6 +3065,74 @@ const server = http.createServer(async (req, res) => {
             message: `Database synced to Secret GitHub Cloud Backup (Gist ID: ${syncRes.gistId}).`
           });
         }
+
+        if (pathname === '/api/admin/backup/weekly/toggle' && req.method === 'POST') {
+          const body = await parseJsonBody(req);
+          const enabled = body && (body.enabled === true || body.enabled === 1 || body.enabled === '1');
+          db.prepare(`
+            INSERT INTO settings (key, value, description, updated_at)
+            VALUES ('weekly_backup_enabled', ?, 'Automatic weekly backup every Sunday (1=ON, 0=OFF)', datetime('now', 'localtime'))
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now', 'localtime')
+          `).run(enabled ? '1' : '0');
+          logAudit(auth.id, auth.username, 'TOGGLE_WEEKLY_BACKUP', 'settings', 'weekly_backup_enabled', `Weekly Sunday automatic backup ${enabled ? 'enabled' : 'paused'}`, clientIp);
+          cloudSync.scheduleCloudPush('toggle_weekly_backup');
+          return sendJson(res, 200, {
+            success: true,
+            enabled,
+            weekly: cloudSync.getWeeklyStatus(),
+            status: cloudSync.getStatus(),
+            message: enabled ? 'Weekly Sunday automatic backup enabled!' : 'Weekly Sunday automatic backup paused.'
+          });
+        }
+
+        if (pathname === '/api/admin/backup/weekly/run' && req.method === 'POST') {
+          const resWeekly = await cloudSync.runWeeklySundayBackup({ mode: 'manual_weekly' });
+          if (!resWeekly.ok) {
+            return sendError(res, 409, resWeekly.reason || 'Weekly backup is already in progress');
+          }
+          logAudit(auth.id, auth.username, 'WEEKLY_SUNDAY_BACKUP', 'backup', resWeekly.summary?.users || 0, `Saved weekly Sunday snapshot (${resWeekly.sundayDate}, cloudSynced=${resWeekly.cloudSynced})`, clientIp);
+          return sendJson(res, 200, {
+            success: true,
+            ...resWeekly,
+            status: cloudSync.getStatus(),
+            message: resWeekly.cloudSynced
+              ? `Weekly Sunday backup saved (${resWeekly.sundayDate}) & synced to Secret GitHub Gist!`
+              : `Weekly Sunday backup snapshot saved (${resWeekly.sundayDate}) on server.`
+          });
+        }
+
+        if (pathname === '/api/admin/backup/weekly/download' && req.method === 'GET') {
+          const loaded = await cloudSync.loadLatestWeeklySnapshot();
+          if (!loaded || !loaded.snapshot) {
+            return sendError(res, 404, 'No weekly Sunday backup snapshot saved yet. Click "Run Weekly Backup Now" to create one.');
+          }
+          const sundayDate = loaded.snapshot.weeklySundayDate || getIstDate();
+          logAudit(auth.id, auth.username, 'DOWNLOAD_WEEKLY_BACKUP', 'backup', sundayDate, `Downloaded weekly Sunday backup (${loaded.fileName})`, clientIp);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="kcas_weekly_sunday_${sundayDate}.json"`
+          });
+          return res.end(JSON.stringify(loaded.snapshot, null, 2));
+        }
+
+        if (pathname === '/api/admin/backup/weekly/restore' && req.method === 'POST') {
+          const loaded = await cloudSync.loadLatestWeeklySnapshot();
+          if (!loaded || !loaded.snapshot) {
+            return sendError(res, 404, 'No weekly Sunday backup snapshot found to restore.');
+          }
+          const summary = cloudSync.restoreBackupSnapshot(loaded.snapshot);
+          const sundayDate = loaded.snapshot.weeklySundayDate || 'Sunday snapshot';
+          logAudit(auth.id, auth.username, 'RESTORE_WEEKLY_BACKUP', 'backup', summary.users, `Restored weekly Sunday snapshot (${sundayDate})`, clientIp);
+          const cloudRes = await cloudSync.pushCloudBackup({ force: true, reason: 'restore_weekly_snapshot' });
+          return sendJson(res, 200, {
+            success: true,
+            sundayDate,
+            summary,
+            cloud: cloudRes,
+            status: cloudSync.getStatus(),
+            message: `Restored Weekly Sunday Backup (${sundayDate}) successfully (${summary.users} accounts, ${summary.staffAttendance} attendance records).`
+          });
+        }
       }
 
       // If no API endpoint matched
@@ -3160,6 +3230,8 @@ function serveFile(filePath, res, stats = null) {
 // Graceful shutdown flush & cloud restore before binding HTTP port
 async function startServer() {
   await cloudSync.bootstrapCloudSync();
+  await cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
+  cloudSync.startWeeklyBackupScheduler();
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`================================================================`);
     console.log(` Krishna College of Arts and Science (KCAS) Attendance System`);
