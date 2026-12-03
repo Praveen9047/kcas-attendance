@@ -22,7 +22,14 @@ const App = {
   editingUserId: null,
   editProfilePhotoBase64: null,
   adminCheckInsCache: [],
+  adminLateCheckInsCache: [],
+  adminOnLeaveListCache: [],
   adminLeavesCache: [],
+  hodStaffListCache: [],
+  hodLateListCache: [],
+  hodActiveLeavesCache: [],
+  _metricDetailRows: [],
+  _metricDetailKey: 'present',
   _photoCache: {},
   _leaveCache: {},
   periodPhotos: {},
@@ -1503,8 +1510,12 @@ const App = {
       const countEl = document.getElementById('hodPendingLeaveCount');
       if (countEl) countEl.textContent = pendingLeavesCount;
 
-      this.renderLateCheckInsList('hodLateCheckInsList', data.lateCheckIns || [], 'No late check-ins recorded in department today.');
-      this.renderHodStaffTable(data.staffList || data.department_staff || []);
+      this.hodStaffListCache = data.staffList || data.department_staff || [];
+      this.hodLateListCache = data.lateCheckIns || [];
+      this.hodActiveLeavesCache = data.activeLeaves || [];
+
+      this.renderLateCheckInsList('hodLateCheckInsList', this.hodLateListCache, 'No late check-ins recorded in department today.');
+      this.renderHodStaffTable(this.hodStaffListCache);
       this.renderHodDutyTable(data.todayDutyLogs || data.today_duties || []);
       this.renderHodPendingLeaves(deptLeaves);
       this.renderHodMonthlyReport(data.monthlyReport || data.monthly_report || []);
@@ -1775,7 +1786,9 @@ const App = {
       setMetric('adminMetricWorkingNow', st.staffCurrentlyWorking ?? st.currently_working ?? 0);
 
       this.adminCheckInsCache = data.staffCheckIns || data.staff_attendance_today || [];
-      this.renderLateCheckInsList('adminLateCheckInsList', data.lateCheckIns || [], 'No late check-ins today! All checked-in faculty arrived within 09:50 AM – 10:10 AM.');
+      this.adminLateCheckInsCache = data.lateCheckIns || [];
+      this.adminOnLeaveListCache = data.onLeaveList || [];
+      this.renderLateCheckInsList('adminLateCheckInsList', this.adminLateCheckInsCache, 'No late check-ins today! All checked-in faculty arrived within 09:50 AM – 10:10 AM.');
       this.renderAdminTodayStaff(this.adminCheckInsCache);
       this.renderAdminRecentActivities(data.recentActivities || data.recent_activities || []);
 
@@ -1917,6 +1930,161 @@ const App = {
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+
+  openMetricDetails(scope, metricKey) {
+    const METRIC_META = {
+      totalStaff: { icon: '👨‍🏫', title: 'Total Staff (Assistant Professors & Faculty)', subtitle: 'All active faculty members', empty: 'No active faculty accounts found.' },
+      totalHods: { icon: '🎓', title: 'Total HODs', subtitle: 'All active Heads of Department', empty: 'No active HOD accounts found.' },
+      present: { icon: '✅', title: 'Present Today', subtitle: 'Checked in today with Biometric Face & 100m GPS', empty: 'No faculty members have checked in today yet.' },
+      absent: { icon: '❌', title: 'Absent Today', subtitle: 'Not checked in and not on approved leave today', empty: 'Zero absentees today!' },
+      late: { icon: '⏰', title: 'Late Arrivals Today', subtitle: 'Checked in after 10:10 AM cutoff window', empty: 'No late check-ins recorded today!' },
+      onLeave: { icon: '🏖️', title: 'On Leave Today', subtitle: 'Approved leave requests active today', empty: 'Nobody is on approved leave today.' },
+      notCheckedIn: { icon: '⏳', title: 'Not Checked In Yet', subtitle: 'Waiting for Check-In today (excluding approved leaves)', empty: 'Everyone has checked in or is on approved leave!' },
+      working: { icon: '💼', title: 'Working Now', subtitle: 'Checked in and currently on campus (before Check-Out)', empty: 'Nobody is currently clocked in right now.' }
+    };
+
+    const meta = METRIC_META[metricKey] || METRIC_META.present;
+    const isHodScope = scope === 'hod';
+    const baseList = isHodScope ? (this.hodStaffListCache || []) : (this.adminCheckInsCache || []);
+    const leaveList = isHodScope ? (this.hodActiveLeavesCache || []) : (this.adminOnLeaveListCache || []);
+    const leaveIds = new Set(leaveList.map(l => l.staff_id));
+
+    let rows = [];
+    if (metricKey === 'totalStaff') {
+      rows = isHodScope ? baseList : baseList.filter(c => c.role === 'staff' || c.role === 'assistant_professor');
+    } else if (metricKey === 'totalHods') {
+      rows = baseList.filter(c => c.role === 'hod');
+    } else if (metricKey === 'present') {
+      rows = baseList.filter(c => Boolean(c.check_in_time));
+    } else if (metricKey === 'absent' || metricKey === 'notCheckedIn') {
+      rows = baseList.filter(c => !c.check_in_time && !leaveIds.has(c.id));
+    } else if (metricKey === 'late') {
+      rows = baseList
+        .filter(c => ((c.status || c.attendance_status || '').toLowerCase() === 'late') && Boolean(c.check_in_time))
+        .sort((a, b) => (a.check_in_time || '').localeCompare(b.check_in_time || ''));
+    } else if (metricKey === 'onLeave') {
+      rows = leaveList;
+    } else if (metricKey === 'working') {
+      rows = baseList.filter(c => Boolean(c.check_in_time) && (!c.check_out_time || !String(c.check_out_time).trim()));
+    }
+
+    this._metricDetailRows = rows;
+    this._metricDetailKey = metricKey;
+    this._metricDetailLeaveIds = leaveIds;
+    this._metricDetailEmptyMsg = meta.empty;
+
+    const titleEl = document.getElementById('metricDetailTitle');
+    const subEl = document.getElementById('metricDetailSubtitle');
+    const searchEl = document.getElementById('metricDetailSearchInput');
+    if (titleEl) titleEl.textContent = `${meta.icon} ${meta.title} (${rows.length})`;
+    if (subEl) subEl.textContent = meta.subtitle;
+    if (searchEl) searchEl.value = '';
+
+    this.renderMetricDetailRows(rows);
+
+    const modal = document.getElementById('metricDetailModal');
+    if (modal) modal.style.display = 'flex';
+  },
+
+  closeMetricDetailModal() {
+    const modal = document.getElementById('metricDetailModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  filterMetricDetails() {
+    const q = (document.getElementById('metricDetailSearchInput')?.value || '').trim().toLowerCase();
+    const all = this._metricDetailRows || [];
+    if (!q) {
+      this.renderMetricDetailRows(all);
+      return;
+    }
+    const filtered = all.filter(item => {
+      const name = (item.full_name || item.staff_name || '').toLowerCase();
+      const uname = (item.username || '').toLowerCase();
+      const dept = (item.department_name || '').toLowerCase();
+      const role = (item.role || '').toLowerCase();
+      return name.includes(q) || uname.includes(q) || dept.includes(q) || role.includes(q);
+    });
+    this.renderMetricDetailRows(filtered);
+  },
+
+  renderMetricDetailRows(rows) {
+    const container = document.getElementById('metricDetailListContainer');
+    if (!container) return;
+
+    if (!rows || rows.length === 0) {
+      container.innerHTML = `<div style="text-align:center; padding:24px 12px; color:#64748B; background:#FAF9F9; border:1px dashed #CBD5E1; border-radius:12px;">${this.escapeHtml(this._metricDetailEmptyMsg || 'No matching records found.')}</div>`;
+      return;
+    }
+
+    const metricKey = this._metricDetailKey;
+    const leaveIds = this._metricDetailLeaveIds || new Set();
+
+    container.innerHTML = rows.map(item => {
+      const fullName = item.full_name || item.staff_name || 'Faculty';
+      const role = item.role || 'staff';
+      const dept = item.department_name || ((role === 'principal' || role === 'vice_principal') ? 'Administration' : 'KCAS');
+      const username = item.username || '';
+      const phone = item.phone || '';
+
+      let rightBadgeHtml = '';
+      let extraMetaHtml = '';
+
+      if (metricKey === 'onLeave') {
+        const lType = (item.leave_type || 'leave').replace(/_/g, ' ').toUpperCase();
+        rightBadgeHtml = `<span class="status-badge" style="background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE;">🏖️ ${this.escapeHtml(lType)}</span>`;
+        extraMetaHtml = `
+          <div style="font-size:11.5px; color:#475569; margin-top:4px;">
+            <strong>Dates:</strong> ${this.escapeHtml(item.from_date)} to ${this.escapeHtml(item.to_date)}
+            ${item.reason ? `<div style="margin-top:2px; color:#64748B;">${this.escapeHtml(item.reason)}</div>` : ''}
+          </div>
+        `;
+      } else if (item.check_in_time) {
+        const attSt = (item.status || item.attendance_status || 'on_time').toLowerCase();
+        const isLate = attSt === 'late';
+        const inDisp = item.check_in_time_12hr || this.formatTime(item.check_in_time);
+        const outDisp = item.check_out_time ? this.formatTime(item.check_out_time) : null;
+        const lateMins = item.late_minutes ?? (isLate ? this.getLateMinutes(item.check_in_time) : 0);
+        const lateDur = this.formatLateDuration(lateMins);
+
+        const badgeCls = isLate ? 'status-late' : 'status-present';
+        const statusText = metricKey === 'working'
+          ? `💼 WORKING • IN ${inDisp}`
+          : (isLate ? `⏰ LATE • ${inDisp}` : `✓ IN ${inDisp}`);
+        rightBadgeHtml = `<span class="status-badge ${badgeCls}">${this.escapeHtml(statusText)}</span>`;
+        extraMetaHtml = `
+          <div style="font-size:11px; color:#475569; margin-top:4px; display:flex; flex-wrap:wrap; gap:8px;">
+            <span><strong>In:</strong> ${this.escapeHtml(inDisp)}</span>
+            ${isLate && lateDur ? `<span style="color:#B45309; font-weight:700;">(${this.escapeHtml(lateDur)})</span>` : ''}
+            <span><strong>Out:</strong> ${outDisp ? this.escapeHtml(outDisp) : 'Working Now'}</span>
+            <span style="color:#059669;">${item.check_in_gps_verified ? '✓ 100m GPS' : 'GPS'} • ${item.check_in_face_verified ? '✓ Face' : 'Face'}</span>
+          </div>
+        `;
+      } else if (leaveIds.has(item.id)) {
+        rightBadgeHtml = `<span class="status-badge" style="background:#EFF6FF; color:#1D4ED8;">🏖️ ON LEAVE</span>`;
+      } else {
+        rightBadgeHtml = `<span class="status-badge status-absent">NOT CHECKED IN</span>`;
+      }
+
+      return `
+        <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:11px 13px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+            <div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <strong style="font-size:13.5px; color:#0F172A;">${this.escapeHtml(fullName)}</strong>
+                <span class="role-tag" style="background:${this.getRoleTagColor(role)}; font-size:9.5px;">${this.escapeHtml(this.formatRoleLabel(role))}</span>
+              </div>
+              <div style="font-size:11.5px; color:#64748B; margin-top:2px;">
+                ${this.escapeHtml(dept)}${username ? ` • ID: ${this.escapeHtml(username)}` : ''}${phone ? ` • <a href="tel:${this.escapeHtml(phone)}" style="color:#B91C1C; font-weight:700; text-decoration:none;">📞 ${this.escapeHtml(phone)}</a>` : ''}
+              </div>
+            </div>
+            <div>${rightBadgeHtml}</div>
+          </div>
+          ${extraMetaHtml}
+        </div>
+      `;
+    }).join('');
   },
 
   renderAdminTodayStaff(logs) {

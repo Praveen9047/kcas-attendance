@@ -426,7 +426,7 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.11', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.12', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_end', '10:10', 'Morning check-in on-time cutoff (10:10 AM)')").run();

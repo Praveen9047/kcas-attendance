@@ -1422,12 +1422,14 @@ const server = http.createServer(async (req, res) => {
 
           // Department Staff
           const rawStaffList = db.prepare(`
-            SELECT u.id, u.username, u.full_name, u.email, u.phone, u.designation,
+            SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.designation,
+                   d.name as department_name,
                    u.photo_url, u.photo_url as profile_photo, u.is_active,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status,
                    sa.status as attendance_status,
                    sa.check_in_gps_verified, sa.check_in_face_verified
             FROM users u
+            LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
             WHERE u.department_id = ? AND u.role IN ('staff', 'assistant_professor') AND u.is_active = 1
             ORDER BY u.full_name ASC
@@ -1452,9 +1454,10 @@ const server = http.createServer(async (req, res) => {
 
           // Check approved leaves for today in this department
           const activeLeaves = db.prepare(`
-            SELECT lr.*, u.full_name as staff_name
+            SELECT lr.*, u.full_name as staff_name, u.username, u.role, u.phone, u.designation, d.name as department_name
             FROM leave_requests lr
             JOIN users u ON lr.staff_id = u.id
+            LEFT JOIN departments d ON u.department_id = d.id
             WHERE u.department_id = ? AND lr.status = 'approved' AND ? BETWEEN lr.from_date AND lr.to_date
           `).all(dept.id, today);
           const onLeaveToday = activeLeaves.length;
@@ -2068,16 +2071,17 @@ const server = http.createServer(async (req, res) => {
 
           // On leave today (approved leaves)
           const onLeaveRows = db.prepare(`
-            SELECT lr.*, u.full_name as staff_name, u.role
+            SELECT lr.*, u.full_name as staff_name, u.username, u.role, u.phone, u.designation, d.name as department_name
             FROM leave_requests lr
             JOIN users u ON lr.staff_id = u.id
+            LEFT JOIN departments d ON u.department_id = d.id
             WHERE lr.status = 'approved' AND ? BETWEEN lr.from_date AND lr.to_date
           `).all(today);
           const onLeave = onLeaveRows.length;
 
           // Today's Check-ins across Faculty, HOD, Principal & Vice Principal
           const rawStaffCheckIns = db.prepare(`
-            SELECT u.id, u.username, u.full_name, u.role, u.designation, d.name as department_name,
+            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, d.name as department_name,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
                    sa.check_in_gps_verified, sa.check_in_face_verified
             FROM users u
@@ -2214,6 +2218,7 @@ const server = http.createServer(async (req, res) => {
             staffCheckIns,
             staff_attendance_today: staffCheckIns,
             lateCheckIns,
+            onLeaveList: onLeaveRows,
             todayDutyLogs,
             recentActivities: recentActivities.slice(0, 25),
             recent_activities: recentActivities.slice(0, 25),
