@@ -584,16 +584,24 @@ function createCloudSyncManager({ db, weeklyDir = path.join(__dirname, 'data', '
   async function loadLatestWeeklySnapshot() {
     const localFile = getLatestLocalWeeklyFile();
     if (localFile && fs.existsSync(localFile)) {
-      const snapshot = JSON.parse(fs.readFileSync(localFile, 'utf8'));
-      return { source: 'local', fileName: path.basename(localFile), snapshot };
+      try {
+        const snapshot = JSON.parse(fs.readFileSync(localFile, 'utf8'));
+        return { source: 'local', fileName: path.basename(localFile), snapshot };
+      } catch (err) {
+        console.warn('[WeeklyBackup] Ignoring corrupt local weekly snapshot:', err.message);
+      }
     }
     if (getToken()) {
-      const gist = await resolveExistingGist();
-      const snapshot = await readSnapshotFromGist(gist, WEEKLY_GIST_FILENAME);
-      if (snapshot) {
-        const sundayDate = snapshot.weeklySundayDate || getIstDayInfo().currentWeekSunday;
-        const savedPath = saveLocalWeeklySnapshot(sundayDate, snapshot);
-        return { source: 'cloud_gist', fileName: path.basename(savedPath), snapshot };
+      try {
+        const gist = await resolveExistingGist();
+        const snapshot = await readSnapshotFromGist(gist, WEEKLY_GIST_FILENAME);
+        if (snapshot) {
+          const sundayDate = snapshot.weeklySundayDate || getIstDayInfo().currentWeekSunday;
+          const savedPath = saveLocalWeeklySnapshot(sundayDate, snapshot);
+          return { source: 'cloud_gist', fileName: path.basename(savedPath), snapshot };
+        }
+      } catch (err) {
+        console.warn('[WeeklyBackup] Cloud weekly fetch failed:', err.message);
       }
     }
     return null;

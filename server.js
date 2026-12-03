@@ -79,6 +79,7 @@ const LEAVE_APPLICANT_ROLES = ['staff', 'assistant_professor', 'hod'];
 const OVERSIGHT_ROLES = ['admin', 'principal', 'vice_principal'];
 const OVERSIGHT_ALLOWED_ADMIN_ROUTES = new Set([
   '/api/admin/dashboard',
+  '/api/admin/users',
   '/api/admin/period-logs',
   '/api/admin/academic',
   '/api/admin/attendance-records',
@@ -246,25 +247,55 @@ function getSettings() {
   return map;
 }
 
-// Parse request body
-function parseJsonBody(req, maxBytes = 5 * 1024 * 1024) {
+// Parse request body safely (byte-accurate limit + 413 handling)
+function parseJsonBody(req, maxBytes = 8 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let body = '';
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     req.on('data', chunk => {
-      body += chunk;
-      if (body.length > maxBytes) {
-        reject(new Error('Request body too large'));
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        const err = new Error('Uploaded image or payload is too large (max limit reached). Please choose a smaller image.');
+        err.statusCode = 413;
+        fail(err);
+        try { req.destroy(); } catch {}
+        return;
       }
+      chunks.push(buf);
     });
+
     req.on('end', () => {
-      if (!body) return resolve({});
+      if (settled) return;
+      settled = true;
+      const body = Buffer.concat(chunks).toString('utf8');
+      if (!body || !body.trim()) return resolve({});
       try {
-        resolve(JSON.parse(body));
+        const parsed = JSON.parse(body);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return resolve(parsed);
+        }
+        return resolve({ data: parsed });
       } catch (err) {
-        resolve({ rawText: body });
+        return resolve({ rawText: body });
       }
     });
-    req.on('error', reject);
+
+    req.on('error', err => fail(err));
+    req.on('aborted', () => {
+      const err = new Error('Request upload was interrupted');
+      err.statusCode = 400;
+      fail(err);
+    });
   });
 }
 
@@ -305,7 +336,14 @@ const staticFileCache = new Map();
 
 // Send JSON response with optional gzip compression and security headers
 function sendJson(res, statusCode, data) {
-  const jsonStr = JSON.stringify(data);
+  if (!res || res.headersSent || res.writableEnded) return;
+  let jsonStr;
+  try {
+    jsonStr = JSON.stringify(data);
+  } catch (err) {
+    statusCode = 500;
+    jsonStr = JSON.stringify({ success: false, error: 'Response serialization failed' });
+  }
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
@@ -409,7 +447,12 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  } catch (urlErr) {
+    return sendError(res, 400, 'Malformed request URL');
+  }
   const pathname = parsedUrl.pathname;
 
   try {
@@ -431,7 +474,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.13', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.14', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -442,8 +485,9 @@ const server = http.createServer(async (req, res) => {
         }
 
         const body = await parseJsonBody(req);
-        const { username, password } = body;
-        if (!username || !password) {
+        const username = typeof body?.username === 'string' ? body.username : '';
+        const password = typeof body?.password === 'string' ? body.password : '';
+        if (!username.trim() || !password) {
           return sendError(res, 400, 'Please provide both username and password');
         }
 
@@ -536,19 +580,38 @@ const server = http.createServer(async (req, res) => {
         if (!existing) return sendError(res, 404, 'User not found');
 
         const body = await parseJsonBody(req);
-        const fullName = body.fullName !== undefined ? String(body.fullName).trim() : existing.full_name;
+        const fullName = body.fullName !== undefined ? String(body.fullName ?? '').trim() : existing.full_name;
         if (!fullName) {
           return sendError(res, 400, 'Full Name is required');
         }
 
-        const email = body.email !== undefined ? (String(body.email).trim() || null) : existing.email;
-        const phone = body.phone !== undefined ? (String(body.phone).trim() || null) : existing.phone;
-        const address = body.address !== undefined ? (String(body.address).trim() || null) : existing.address;
-        const designation = body.designation !== undefined ? (String(body.designation).trim() || existing.designation) : existing.designation;
-        const departmentId = body.departmentId !== undefined
-          ? (body.departmentId ? parseInt(body.departmentId, 10) : null)
-          : existing.department_id;
-        const photoUrl = body.photoUrl !== undefined ? (body.photoUrl || null) : null;
+        const email = body.email !== undefined ? (String(body.email ?? '').trim() || null) : existing.email;
+        const phone = body.phone !== undefined ? (String(body.phone ?? '').trim() || null) : existing.phone;
+        const address = body.address !== undefined ? (String(body.address ?? '').trim() || null) : existing.address;
+
+        // Principal & Vice Principal can edit ONLY their own personal details (designation & department remain Admin-controlled)
+        const isLeadershipOversight = auth.role === 'principal' || auth.role === 'vice_principal';
+        const designation = isLeadershipOversight
+          ? existing.designation
+          : (body.designation !== undefined ? (String(body.designation ?? '').trim() || existing.designation) : existing.designation);
+
+        let departmentId = existing.department_id;
+        if (!isLeadershipOversight && body.departmentId !== undefined) {
+          if (body.departmentId === '' || body.departmentId === null) {
+            departmentId = null;
+          } else {
+            const parsedDeptId = parseInt(body.departmentId, 10);
+            if (!Number.isInteger(parsedDeptId) || parsedDeptId <= 0) {
+              return sendError(res, 400, 'Invalid Department selected');
+            }
+            const deptRow = db.prepare('SELECT id FROM departments WHERE id = ?').get(parsedDeptId);
+            if (!deptRow) return sendError(res, 400, 'Selected Department does not exist');
+            departmentId = deptRow.id;
+          }
+        }
+        const photoUrl = (body.photoUrl !== undefined && typeof body.photoUrl === 'string' && body.photoUrl.trim())
+          ? body.photoUrl
+          : null;
 
         db.prepare(`
           UPDATE users SET
@@ -736,19 +799,29 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        // Staff / HOD Logs Class Period Activity & Lesson Photo Proof
+        // Staff / HOD / Principal / VP Logs Class Period Activity & Lesson Photo Proof
         if (pathname === '/api/staff/period-log' && req.method === 'POST') {
           const body = await parseJsonBody(req);
           let departmentId = body.departmentId || body.department_id;
           let classId = body.classId || body.class_id;
           const subjectId = body.subjectId || body.subject_id;
-          const subjectName = body.subjectName || body.subject_name;
+          const subjectName = typeof (body.subjectName ?? body.subject_name) === 'string'
+            ? (body.subjectName ?? body.subject_name).trim()
+            : '';
           const periodNumber = body.periodNumber || body.period_number;
-          const startTime = body.startTime || body.period_time;
-          const endTime = body.endTime;
-          const lessonTopic = body.lessonTopic || body.lesson_topic;
-          const lessonSummary = body.lessonSummary || body.lesson_summary;
-          const lessonPhoto = body.lessonPhoto || body.photo_proof;
+          const startTime = typeof (body.startTime ?? body.period_time) === 'string'
+            ? (body.startTime ?? body.period_time).trim()
+            : '';
+          const endTime = typeof body.endTime === 'string' ? body.endTime.trim() : '';
+          const lessonTopic = typeof (body.lessonTopic ?? body.lesson_topic) === 'string'
+            ? (body.lessonTopic ?? body.lesson_topic).trim()
+            : '';
+          const lessonSummary = typeof (body.lessonSummary ?? body.lesson_summary) === 'string'
+            ? (body.lessonSummary ?? body.lesson_summary).trim()
+            : '';
+          const lessonPhoto = typeof (body.lessonPhoto ?? body.photo_proof) === 'string'
+            ? (body.lessonPhoto ?? body.photo_proof)
+            : null;
 
           if (!periodNumber) {
             return sendError(res, 400, 'Period / Hour number is required');
@@ -773,14 +846,36 @@ const server = http.createServer(async (req, res) => {
 
           // Resolve departmentId / classId by name if numeric IDs were omitted
           if (!departmentId && (body.department_name || body.departmentName)) {
-            const dName = (body.department_name || body.departmentName).trim();
+            const dName = String(body.department_name || body.departmentName).trim();
             const dRow = db.prepare('SELECT id FROM departments WHERE lower(name) = lower(?)').get(dName);
             if (dRow) departmentId = dRow.id;
           }
           if (!classId && (body.class_name || body.className)) {
-            const cName = (body.class_name || body.className).trim();
+            const cName = String(body.class_name || body.className).trim();
             const cRow = db.prepare('SELECT id FROM classes WHERE lower(name) = lower(?)').get(cName);
             if (cRow) classId = cRow.id;
+          }
+
+          const parsedClassId = parseInt(classId, 10);
+          if (!Number.isInteger(parsedClassId) || parsedClassId <= 0) {
+            return sendError(res, 400, 'Please select a valid Class / Degree before submitting class duty');
+          }
+          const classRow = db.prepare(`
+            SELECT cl.id, cl.course_id, co.department_id
+            FROM classes cl
+            LEFT JOIN courses co ON cl.course_id = co.id
+            WHERE cl.id = ?
+          `).get(parsedClassId);
+          if (!classRow) {
+            return sendError(res, 400, 'Selected Class / Degree was not found');
+          }
+
+          let parsedDeptId = departmentId ? parseInt(departmentId, 10) : classRow.department_id;
+          if (!Number.isInteger(parsedDeptId) || parsedDeptId <= 0) {
+            parsedDeptId = classRow.department_id || null;
+          } else {
+            const deptRow = db.prepare('SELECT id FROM departments WHERE id = ?').get(parsedDeptId);
+            if (!deptRow) parsedDeptId = classRow.department_id || null;
           }
 
           const sessionUuid = crypto.randomUUID();
@@ -789,19 +884,30 @@ const server = http.createServer(async (req, res) => {
           const end = endTime || '';
 
           let resolvedSubjectId = subjectId ? parseInt(subjectId, 10) : null;
-          if (!resolvedSubjectId && subjectName && subjectName.trim()) {
-            const existingSub = db.prepare('SELECT id FROM subjects WHERE lower(name) = lower(?)').get(subjectName.trim());
+          if (resolvedSubjectId) {
+            const subExists = db.prepare('SELECT id FROM subjects WHERE id = ?').get(resolvedSubjectId);
+            if (!subExists) resolvedSubjectId = null;
+          }
+          if (!resolvedSubjectId && subjectName) {
+            const existingSub = db.prepare('SELECT id FROM subjects WHERE lower(name) = lower(?)').get(subjectName);
             if (existingSub) {
               resolvedSubjectId = existingSub.id;
             } else {
-              const defaultCourse = db.prepare('SELECT id FROM courses LIMIT 1').get();
+              const targetCourseId = classRow.course_id || (db.prepare('SELECT id FROM courses LIMIT 1').get()?.id);
+              if (!targetCourseId) {
+                return sendError(res, 400, 'No valid course configuration found for selected class');
+              }
+              const uniqueSubCode = `SUB_${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
               const insSub = db.prepare('INSERT INTO subjects (code, name, course_id, semester, credits) VALUES (?, ?, ?, 1, 3)').run(
-                'SUB' + Math.floor(100 + Math.random() * 900),
-                subjectName.trim(),
-                defaultCourse ? defaultCourse.id : 1
+                uniqueSubCode,
+                subjectName,
+                targetCourseId
               );
               resolvedSubjectId = Number(insSub.lastInsertRowid);
             }
+          }
+          if (!resolvedSubjectId) {
+            return sendError(res, 400, 'Please enter the Subject Taught for this period');
           }
 
           const stmt = db.prepare(`
@@ -813,8 +919,8 @@ const server = http.createServer(async (req, res) => {
 
           const resInsert = stmt.run(
             sessionUuid,
-            departmentId ? parseInt(departmentId, 10) : null,
-            classId ? parseInt(classId, 10) : null,
+            parsedDeptId,
+            classRow.id,
             resolvedSubjectId,
             auth.id,
             today,
@@ -828,12 +934,13 @@ const server = http.createServer(async (req, res) => {
             lessonPhoto || null
           );
 
-          logAudit(auth.id, auth.username, 'LOG_PERIOD_DUTY', 'attendance_sessions', resInsert.lastInsertRowid, `Logged Period ${period} teaching activity`, clientIp);
+          const sessionIdNum = Number(resInsert.lastInsertRowid);
+          logAudit(auth.id, auth.username, 'LOG_PERIOD_DUTY', 'attendance_sessions', sessionIdNum, `Logged Period ${period} teaching activity`, clientIp);
 
           return sendJson(res, 201, {
             success: true,
             message: `Period ${period} class duty logged successfully!`,
-            sessionId: resInsert.lastInsertRowid
+            sessionId: sessionIdNum
           });
         }
 
@@ -860,7 +967,9 @@ const server = http.createServer(async (req, res) => {
         // Staff Daily Self Check-in with Face Photo & Campus GPS Location Verification
         if (pathname === '/api/staff/check-in' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { photo, latitude, longitude } = body;
+          const photo = typeof body.photo === 'string' ? body.photo : '';
+          const parsedLat = Number(body.latitude);
+          const parsedLng = Number(body.longitude);
           const today = getIstDate();
           const time = getIstTime24();
 
@@ -874,11 +983,11 @@ const server = http.createServer(async (req, res) => {
           const campusLng = parseFloat(settings.campus_longitude || '78.222307');
           const maxRadius = parseInt(settings.campus_radius_meters || '100', 10);
 
-          if (latitude == null || longitude == null) {
+          if (body.latitude == null || body.longitude == null || body.latitude === '' || body.longitude === '' || !Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
             return sendError(res, 400, 'GPS Location is required to verify physical presence inside KCAS campus.');
           }
 
-          const dist = getDistanceInMeters(latitude, longitude, campusLat, campusLng);
+          const dist = getDistanceInMeters(parsedLat, parsedLng, campusLat, campusLng);
           if (dist > maxRadius) {
             return sendError(res, 403, `Campus boundary verification failed: You are ${dist}m away from KCAS Palayam Road campus (Allowed: ${maxRadius}m). Physical presence inside campus is required.`);
           }
@@ -909,12 +1018,12 @@ const server = http.createServer(async (req, res) => {
               SET check_in_time = ?, check_in_photo = ?, check_in_lat = ?, check_in_lng = ?,
                   check_in_gps_verified = 1, check_in_face_verified = 1, status = ?, notes = ? 
               WHERE id = ?
-            `).run(time, photo, latitude, longitude, status, checkInNote, existing.id);
+            `).run(time, photo, parsedLat, parsedLng, status, checkInNote, existing.id);
           } else {
             db.prepare(`
               INSERT INTO staff_attendance (staff_id, date, check_in_time, check_in_photo, check_in_lat, check_in_lng, check_in_gps_verified, check_in_face_verified, status, notes)
               VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-            `).run(auth.id, today, time, photo, latitude, longitude, status, checkInNote);
+            `).run(auth.id, today, time, photo, parsedLat, parsedLng, status, checkInNote);
           }
 
           // Insert Notification
@@ -950,7 +1059,9 @@ const server = http.createServer(async (req, res) => {
         // Staff Daily Self Check-out with Face Photo & Campus GPS Verification
         if (pathname === '/api/staff/check-out' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { photo, latitude, longitude } = body;
+          const photo = typeof body.photo === 'string' ? body.photo : '';
+          const parsedLat = Number(body.latitude);
+          const parsedLng = Number(body.longitude);
           const today = getIstDate();
           const time = getIstTime24();
 
@@ -973,11 +1084,11 @@ const server = http.createServer(async (req, res) => {
           const campusLng = parseFloat(settings.campus_longitude || '78.222307');
           const maxRadius = parseInt(settings.campus_radius_meters || '100', 10);
 
-          if (latitude == null || longitude == null) {
+          if (body.latitude == null || body.longitude == null || body.latitude === '' || body.longitude === '' || !Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
             return sendError(res, 400, 'GPS Location is required to verify physical presence inside KCAS campus.');
           }
 
-          const dist = getDistanceInMeters(latitude, longitude, campusLat, campusLng);
+          const dist = getDistanceInMeters(parsedLat, parsedLng, campusLat, campusLng);
           if (dist > maxRadius) {
             return sendError(res, 403, `Campus boundary verification failed: You are ${dist}m away from KCAS Palayam Road campus (Allowed: ${maxRadius}m). Physical presence inside campus is required.`);
           }
@@ -1003,7 +1114,7 @@ const server = http.createServer(async (req, res) => {
             SET check_out_time = ?, check_out_photo = ?, check_out_lat = ?, check_out_lng = ?,
                 check_out_gps_verified = 1, check_out_face_verified = 1, working_hours = ?
             WHERE id = ?
-          `).run(time, photo, latitude, longitude, workingHours, existing.id);
+          `).run(time, photo, parsedLat, parsedLng, workingHours, existing.id);
 
           // Insert Notification
           try {
@@ -1071,6 +1182,11 @@ const server = http.createServer(async (req, res) => {
           `).all(auth.id, `${month}%`);
 
           return sendJson(res, 200, { success: true, month, records });
+        }
+
+        // Guard: Principal & Vice Principal can submit only their own biometric check-in/out & class duty (no session/correction mutations)
+        if ((auth.role === 'principal' || auth.role === 'vice_principal') && req.method !== 'GET') {
+          return sendError(res, 403, 'Forbidden: Principal and Vice Principal have read-only oversight access (only personal Check-In/Out & Class Duty allowed).');
         }
 
         // Create Attendance Session & Start QR Broadcast (with Period Number)
@@ -1623,22 +1739,29 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 403, 'Administrators, Principal, and Vice Principal oversee leave requests rather than applying here.');
           }
           const body = await parseJsonBody(req);
-          const rawType = body.leaveType || body.leave_type;
-          const fromDate = body.fromDate || body.from_date;
-          const toDate = body.toDate || body.to_date;
-          const reason = body.reason;
+          const rawType = typeof (body.leaveType ?? body.leave_type) === 'string' ? (body.leaveType ?? body.leave_type).trim() : '';
+          const fromDate = typeof (body.fromDate ?? body.from_date) === 'string' ? (body.fromDate ?? body.from_date).trim() : '';
+          const toDate = typeof (body.toDate ?? body.to_date) === 'string' ? (body.toDate ?? body.to_date).trim() : '';
+          const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
           const totalDays = parseFloat(body.totalDays || body.total_days || 1);
 
           if (!rawType || !fromDate || !toDate || !reason) {
             return sendError(res, 400, 'All leave application fields (type, from date, to date, reason) are required');
           }
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(toDate) || toDate < fromDate) {
+            return sendError(res, 400, 'Please enter valid From Date and To Date (YYYY-MM-DD)');
+          }
 
-          let leaveType = rawType.toLowerCase();
-          if (leaveType.includes('casual')) leaveType = 'casual';
-          else if (leaveType.includes('medical')) leaveType = 'medical';
-          else if (leaveType.includes('duty')) leaveType = 'on_duty';
-          else if (leaveType.includes('permission')) leaveType = 'permission';
-          else if (leaveType.includes('loss')) leaveType = 'loss_of_pay';
+          const rawLower = rawType.toLowerCase();
+          let leaveType = '';
+          if (rawLower === 'casual' || rawLower.includes('casual')) leaveType = 'casual';
+          else if (rawLower === 'medical' || rawLower.includes('medical')) leaveType = 'medical';
+          else if (rawLower === 'on_duty' || rawLower.includes('duty')) leaveType = 'on_duty';
+          else if (rawLower === 'permission' || rawLower.includes('permission')) leaveType = 'permission';
+          else if (rawLower === 'loss_of_pay' || rawLower.includes('loss')) leaveType = 'loss_of_pay';
+          else {
+            return sendError(res, 400, 'Please select a valid Leave Type (Casual, Medical, On Duty, Permission, or Loss of Pay)');
+          }
 
           const days = parseFloat(totalDays || 1);
           if (!Number.isFinite(days) || days <= 0) {
@@ -1809,13 +1932,18 @@ const server = http.createServer(async (req, res) => {
 
         let targetStaffId = auth.id;
         const reqStaffId = parsedUrl.searchParams.get('staff_id');
-        if (reqStaffId && (auth.role === 'admin' || auth.role === 'hod')) {
-          targetStaffId = parseInt(reqStaffId, 10);
+        if (reqStaffId && ['admin', 'hod', 'principal', 'vice_principal'].includes(auth.role)) {
+          const parsedId = parseInt(reqStaffId, 10);
+          if (Number.isInteger(parsedId) && parsedId > 0) {
+            targetStaffId = parsedId;
+          }
         }
 
         const now = new Date();
-        const year = parseInt(parsedUrl.searchParams.get('year') || now.getFullYear(), 10);
-        const month = parseInt(parsedUrl.searchParams.get('month') || (now.getMonth() + 1), 10);
+        const rawYear = parseInt(parsedUrl.searchParams.get('year') || now.getFullYear(), 10);
+        const rawMonth = parseInt(parsedUrl.searchParams.get('month') || (now.getMonth() + 1), 10);
+        const year = (Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100) ? rawYear : now.getFullYear();
+        const month = (Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12) ? rawMonth : (now.getMonth() + 1);
 
         const daysInMonth = new Date(year, month, 0).getDate();
         const monthStr = month < 10 ? `0${month}` : `${month}`;
@@ -1947,8 +2075,9 @@ const server = http.createServer(async (req, res) => {
 
         if (pathname === '/api/notifications/read' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          if (body.id) {
-            db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(body.id);
+          const notifId = body && body.id ? parseInt(body.id, 10) : 0;
+          if (Number.isInteger(notifId) && notifId > 0) {
+            db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(notifId);
           } else {
             db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ? OR (user_id IS NULL AND (target_role = "all" OR target_role = ?))').run(auth.id, auth.role);
           }
@@ -1960,19 +2089,27 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 403, 'Forbidden');
           }
           const body = await parseJsonBody(req);
-          const title = body.title;
-          const message = body.message;
-          const targetRole = body.targetRole || body.target_role;
-          const departmentId = body.departmentId || body.department_id;
-          const type = body.type;
+          const title = typeof body.title === 'string' ? body.title.trim() : '';
+          const message = typeof body.message === 'string' ? body.message.trim() : '';
+          const targetRole = typeof (body.targetRole ?? body.target_role) === 'string' ? (body.targetRole ?? body.target_role).trim() : 'all';
+          const rawDeptId = body.departmentId || body.department_id;
+          const type = typeof body.type === 'string' ? body.type.trim() : 'announcement';
           if (!title || !message) {
             return sendError(res, 400, 'Title and message are required');
+          }
+          let parsedDeptId = null;
+          if (rawDeptId) {
+            const p = parseInt(rawDeptId, 10);
+            if (Number.isInteger(p) && p > 0) {
+              const dRow = db.prepare('SELECT id FROM departments WHERE id = ?').get(p);
+              if (dRow) parsedDeptId = dRow.id;
+            }
           }
 
           db.prepare(`
             INSERT INTO notifications (target_role, department_id, title, message, type)
             VALUES (?, ?, ?, ?, ?)
-          `).run(targetRole || 'all', departmentId || null, title.trim(), message.trim(), type || 'announcement');
+          `).run(targetRole || 'all', parsedDeptId, title, message, type || 'announcement');
 
           logAudit(auth.id, auth.username, 'BROADCAST_NOTIFICATION', 'notifications', null, `Announcement: ${title}`, clientIp);
 
@@ -1988,7 +2125,8 @@ const server = http.createServer(async (req, res) => {
         if (!auth) return sendError(res, 401, 'Unauthorized');
 
         const body = await parseJsonBody(req);
-        const { oldPassword, newPassword } = body;
+        const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
+        const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
         if (!oldPassword || !newPassword) {
           return sendError(res, 400, 'Please provide both current and new password');
         }
@@ -2013,16 +2151,24 @@ const server = http.createServer(async (req, res) => {
         if (!auth) return;
 
         const body = await parseJsonBody(req);
-        const { userId, newPassword } = body;
-        if (!userId || !newPassword) {
+        const targetUserId = parseInt(body.userId, 10);
+        const newPassword = typeof body.newPassword === 'string' ? body.newPassword.trim() : '';
+        if (!Number.isInteger(targetUserId) || targetUserId <= 0 || !newPassword) {
           return sendError(res, 400, 'User ID and new password are required');
+        }
+        if (newPassword.length < 4) {
+          return sendError(res, 400, 'New password must be at least 4 characters');
+        }
+
+        const targetUser = db.prepare('SELECT id, username FROM users WHERE id = ?').get(targetUserId);
+        if (!targetUser) {
+          return sendError(res, 404, 'Target user account not found');
         }
 
         const { hash, salt } = hashPassword(newPassword);
-        db.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, userId);
+        db.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, targetUserId);
 
-        const targetUser = db.prepare('SELECT username FROM users WHERE id = ?').get(userId);
-        logAudit(auth.id, auth.username, 'RESET_PASSWORD', 'users', userId, `Admin reset password for user ${targetUser?.username || userId}`, clientIp);
+        logAudit(auth.id, auth.username, 'RESET_PASSWORD', 'users', targetUserId, `Admin reset password for user ${targetUser.username}`, clientIp);
 
         return sendJson(res, 200, { success: true, message: 'Password has been reset successfully by Administrator' });
       }
@@ -2275,19 +2421,21 @@ const server = http.createServer(async (req, res) => {
         // Create User (Faculty Staff or HOD)
         if (pathname === '/api/admin/users' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const username = body.username;
-          const password = body.password;
-          const role = body.role || 'staff';
-          const fullName = body.fullName || body.full_name;
-          const email = body.email;
-          const phone = body.phone;
-          const parentPhone = body.parentPhone || body.parent_phone;
-          const address = body.address;
-          const photoUrl = body.photoUrl || body.photo_url || body.profile_photo;
-          const departmentId = body.departmentId || body.department_id;
-          const classId = body.classId || body.class_id;
-          const registerNumber = body.registerNumber || body.register_number;
-          const designation = body.designation;
+          const username = typeof body.username === 'string' ? body.username.trim() : '';
+          const password = typeof body.password === 'string' ? body.password : '';
+          const role = normalizeUserRole(body.role || 'assistant_professor');
+          const fullName = typeof (body.fullName ?? body.full_name) === 'string' ? (body.fullName ?? body.full_name).trim() : '';
+          const email = typeof body.email === 'string' ? (body.email.trim() || null) : null;
+          const phone = typeof body.phone === 'string' ? (body.phone.trim() || null) : null;
+          const parentPhone = typeof (body.parentPhone ?? body.parent_phone) === 'string' ? ((body.parentPhone ?? body.parent_phone).trim() || null) : null;
+          const address = typeof body.address === 'string' ? (body.address.trim() || null) : null;
+          const photoUrl = typeof (body.photoUrl ?? body.photo_url ?? body.profile_photo) === 'string'
+            ? ((body.photoUrl ?? body.photo_url ?? body.profile_photo) || null)
+            : null;
+          const rawDepartmentId = body.departmentId || body.department_id;
+          const rawClassId = body.classId || body.class_id;
+          const registerNumber = typeof (body.registerNumber ?? body.register_number) === 'string' ? (body.registerNumber ?? body.register_number).trim().toUpperCase() : null;
+          const designation = typeof body.designation === 'string' ? (body.designation.trim() || null) : null;
 
           if (!username || !password || !role || !fullName) {
             return sendError(res, 400, 'Username, password, role, and full name are required');
@@ -2299,7 +2447,24 @@ const server = http.createServer(async (req, res) => {
               : 'Invalid role selected.');
           }
 
-          const existing = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username.trim());
+          let departmentId = null;
+          if (rawDepartmentId) {
+            const pDept = parseInt(rawDepartmentId, 10);
+            if (!Number.isInteger(pDept) || pDept <= 0 || !db.prepare('SELECT id FROM departments WHERE id = ?').get(pDept)) {
+              return sendError(res, 400, 'Selected Department does not exist');
+            }
+            departmentId = pDept;
+          }
+          let classId = null;
+          if (rawClassId) {
+            const pCls = parseInt(rawClassId, 10);
+            if (!Number.isInteger(pCls) || pCls <= 0 || !db.prepare('SELECT id FROM classes WHERE id = ?').get(pCls)) {
+              return sendError(res, 400, 'Selected Class does not exist');
+            }
+            classId = pCls;
+          }
+
+          const existing = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username);
           if (existing) {
             return sendError(res, 409, `Username '${username}' is already taken`);
           }
@@ -2318,19 +2483,19 @@ const server = http.createServer(async (req, res) => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
           `);
           const resInsert = stmt.run(
-            username.trim(),
+            username,
             pwdData.hash,
             pwdData.salt,
             role,
-            fullName.trim(),
-            email || null,
-            phone || null,
-            parentPhone || null,
-            address || null,
-            photoUrl || null,
-            departmentId || null,
-            classId || null,
-            registerNumber ? registerNumber.trim().toUpperCase() : null,
+            fullName,
+            email,
+            phone,
+            parentPhone,
+            address,
+            photoUrl,
+            departmentId,
+            classId,
+            registerNumber || null,
             designation || defaultDesigMap[role] || 'Staff'
           );
 
@@ -2358,32 +2523,63 @@ const server = http.createServer(async (req, res) => {
           if (!user) return sendError(res, 404, 'User not found');
 
           let nextUsername = user.username;
-          if (username && username.trim() && username.trim().toLowerCase() !== user.username.toLowerCase()) {
+          if (typeof username === 'string' && username.trim() && username.trim().toLowerCase() !== user.username.toLowerCase()) {
             const dupUser = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?) AND id != ?').get(username.trim(), targetUserId);
             if (dupUser) return sendError(res, 409, `Username '${username.trim()}' is already taken`);
             nextUsername = username.trim();
           }
 
           let nextRole = user.role;
-          if (role && role !== user.role) {
-            if (user.role === 'admin' || user.username.toUpperCase() === 'KRISHNACOLLEGEADMIN') {
-              return sendError(res, 400, 'Primary administrator role cannot be changed');
+          if (role !== undefined && role !== null && String(role).trim()) {
+            const normRole = normalizeUserRole(role);
+            if (normRole !== user.role) {
+              if (user.role === 'admin' || user.username.toUpperCase() === 'KRISHNACOLLEGEADMIN') {
+                return sendError(res, 400, 'Primary administrator role cannot be changed');
+              }
+              if (!['assistant_professor', 'staff', 'hod', 'principal', 'vice_principal'].includes(normRole)) {
+                return sendError(res, 400, 'Invalid account role selected');
+              }
+              nextRole = normRole;
             }
-            if (!['assistant_professor', 'staff', 'hod', 'principal', 'vice_principal'].includes(role)) {
-              return sendError(res, 400, 'Invalid account role selected');
-            }
-            nextRole = role;
           }
+
+          let nextDeptId = user.department_id;
+          if (departmentId !== undefined) {
+            if (departmentId === '' || departmentId === null) {
+              nextDeptId = null;
+            } else {
+              const pDept = parseInt(departmentId, 10);
+              if (!Number.isInteger(pDept) || pDept <= 0 || !db.prepare('SELECT id FROM departments WHERE id = ?').get(pDept)) {
+                return sendError(res, 400, 'Selected Department does not exist');
+              }
+              nextDeptId = pDept;
+            }
+          }
+
+          let nextClassId = user.class_id;
+          if (classId !== undefined) {
+            if (classId === '' || classId === null) {
+              nextClassId = null;
+            } else {
+              const pCls = parseInt(classId, 10);
+              if (!Number.isInteger(pCls) || pCls <= 0 || !db.prepare('SELECT id FROM classes WHERE id = ?').get(pCls)) {
+                return sendError(res, 400, 'Selected Class does not exist');
+              }
+              nextClassId = pCls;
+            }
+          }
+
+          const nextIsActive = isActive !== undefined && isActive !== null
+            ? ((isActive === true || isActive === 1 || isActive === '1') ? 1 : 0)
+            : null;
 
           const nextFullName = (fullName !== undefined && fullName !== null && String(fullName).trim())
             ? String(fullName).trim()
             : user.full_name;
-          const nextEmail = email !== undefined ? (email || null) : user.email;
-          const nextPhone = phone !== undefined ? (phone || null) : user.phone;
-          const nextDeptId = departmentId !== undefined ? (departmentId || null) : user.department_id;
-          const nextClassId = classId !== undefined ? (classId || null) : user.class_id;
-          const nextRegNo = registerNumber !== undefined ? (registerNumber || null) : user.register_number;
-          const nextDesig = designation !== undefined ? (designation || null) : user.designation;
+          const nextEmail = email !== undefined ? (String(email || '').trim() || null) : user.email;
+          const nextPhone = phone !== undefined ? (String(phone || '').trim() || null) : user.phone;
+          const nextRegNo = registerNumber !== undefined ? (String(registerNumber || '').trim() || null) : user.register_number;
+          const nextDesig = designation !== undefined ? (String(designation || '').trim() || null) : user.designation;
 
           let updateQuery = `
             UPDATE users SET
@@ -2407,17 +2603,17 @@ const server = http.createServer(async (req, res) => {
             nextFullName,
             nextEmail,
             nextPhone,
-            parentPhone !== undefined ? parentPhone : null,
-            address !== undefined ? (address || null) : user.address,
-            photoUrl !== undefined ? (photoUrl || null) : null,
+            parentPhone !== undefined ? (String(parentPhone || '').trim() || null) : null,
+            address !== undefined ? (String(address || '').trim() || null) : user.address,
+            (typeof photoUrl === 'string' && photoUrl) ? photoUrl : null,
             nextDeptId,
             nextClassId,
             nextRegNo,
             nextDesig,
-            isActive !== undefined ? isActive : null
+            nextIsActive
           ];
 
-          if (newPassword && newPassword.trim().length >= 4) {
+          if (typeof newPassword === 'string' && newPassword.trim().length >= 4) {
             const newAuth = hashPassword(newPassword.trim());
             updateQuery += ', password_hash = ?, salt = ?';
             params.push(newAuth.hash, newAuth.salt);
@@ -2437,7 +2633,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { success: true, message: 'User profile updated successfully' });
         }
 
-        // Delete User (Staff / Student)
+        // Delete User (Staff / HOD / Principal / VP)
         if (pathname.match(/^\/api\/admin\/users\/(\d+)$/) && req.method === 'DELETE') {
           const match = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
           const targetUserId = parseInt(match[1], 10);
@@ -2448,15 +2644,26 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 400, 'The primary administrator account cannot be deleted');
           }
 
-          // Delete all dependencies
-          db.prepare('DELETE FROM staff_attendance WHERE staff_id = ?').run(targetUserId);
-          db.prepare('DELETE FROM student_attendance WHERE student_id = ?').run(targetUserId);
-          db.prepare('DELETE FROM student_daily_attendance WHERE student_id = ?').run(targetUserId);
-          db.prepare('DELETE FROM staff_allocations WHERE staff_id = ?').run(targetUserId);
-          db.prepare('DELETE FROM timetables WHERE staff_id = ?').run(targetUserId);
-          db.prepare('DELETE FROM correction_requests WHERE staff_id = ? OR student_id = ?').run(targetUserId, targetUserId);
-          db.prepare('DELETE FROM attendance_sessions WHERE staff_id = ?').run(targetUserId);
-          db.prepare('DELETE FROM users WHERE id = ?').run(targetUserId);
+          db.exec('BEGIN TRANSACTION;');
+          try {
+            db.prepare('DELETE FROM staff_attendance WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM student_attendance WHERE student_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM student_daily_attendance WHERE student_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM staff_allocations WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM timetables WHERE staff_id = ?').run(targetUserId);
+            db.prepare('UPDATE correction_requests SET reviewed_by = NULL WHERE reviewed_by = ?').run(targetUserId);
+            db.prepare('DELETE FROM correction_requests WHERE staff_id = ? OR student_id = ?').run(targetUserId, targetUserId);
+            db.prepare('UPDATE leave_requests SET reviewed_by = NULL WHERE reviewed_by = ?').run(targetUserId);
+            db.prepare('DELETE FROM leave_requests WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM leave_balances WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM notifications WHERE user_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM attendance_sessions WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM users WHERE id = ?').run(targetUserId);
+            db.exec('COMMIT;');
+          } catch (delErr) {
+            try { db.exec('ROLLBACK;'); } catch {}
+            throw delErr;
+          }
 
           logAudit(auth.id, auth.username, 'DELETE_USER', 'users', targetUserId, `Deleted ${targetUser.role} user: ${targetUser.full_name} (${targetUser.username})`, clientIp);
 
@@ -2597,41 +2804,63 @@ const server = http.createServer(async (req, res) => {
         // Create Department
         if (pathname === '/api/admin/departments' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { code, name } = body;
+          const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
           if (!code || !name) return sendError(res, 400, 'Code and Name are required');
-          const resIns = db.prepare('INSERT INTO departments (code, name) VALUES (?, ?)').run(code.trim().toUpperCase(), name.trim());
-          logAudit(auth.id, auth.username, 'CREATE_DEPT', 'departments', resIns.lastInsertRowid, `Created department ${code}`, clientIp);
-          return sendJson(res, 201, { success: true, id: resIns.lastInsertRowid });
+          const dup = db.prepare('SELECT id FROM departments WHERE upper(code) = ?').get(code);
+          if (dup) return sendError(res, 409, `Department code '${code}' already exists`);
+          const resIns = db.prepare('INSERT INTO departments (code, name) VALUES (?, ?)').run(code, name);
+          const deptIdNum = Number(resIns.lastInsertRowid);
+          logAudit(auth.id, auth.username, 'CREATE_DEPT', 'departments', deptIdNum, `Created department ${code}`, clientIp);
+          return sendJson(res, 201, { success: true, id: deptIdNum });
         }
 
         // Create Class
         if (pathname === '/api/admin/classes' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { courseId, name, academicYear, semester, section } = body;
-          if (!courseId || !name || !academicYear || !semester) {
+          const courseId = parseInt(body.courseId, 10);
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          const academicYear = typeof body.academicYear === 'string' ? body.academicYear.trim() : '';
+          const semester = parseInt(body.semester, 10);
+          const section = typeof body.section === 'string' ? (body.section.trim() || 'A') : 'A';
+          if (!Number.isInteger(courseId) || courseId <= 0 || !name || !academicYear || !Number.isInteger(semester)) {
             return sendError(res, 400, 'All class fields are required');
+          }
+          if (!db.prepare('SELECT id FROM courses WHERE id = ?').get(courseId)) {
+            return sendError(res, 400, 'Selected Course does not exist');
           }
           const resIns = db.prepare(`
             INSERT INTO classes (course_id, name, academic_year, semester, section)
             VALUES (?, ?, ?, ?, ?)
-          `).run(courseId, name.trim(), academicYear.trim(), semester, section || 'A');
-          logAudit(auth.id, auth.username, 'CREATE_CLASS', 'classes', resIns.lastInsertRowid, `Created class ${name}`, clientIp);
-          return sendJson(res, 201, { success: true, id: resIns.lastInsertRowid });
+          `).run(courseId, name, academicYear, semester, section);
+          const clsIdNum = Number(resIns.lastInsertRowid);
+          logAudit(auth.id, auth.username, 'CREATE_CLASS', 'classes', clsIdNum, `Created class ${name}`, clientIp);
+          return sendJson(res, 201, { success: true, id: clsIdNum });
         }
 
         // Create Subject
         if (pathname === '/api/admin/subjects' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { code, name, courseId, semester, credits } = body;
-          if (!code || !name || !courseId || !semester) {
+          const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          const courseId = parseInt(body.courseId, 10);
+          const semester = parseInt(body.semester, 10);
+          const credits = parseInt(body.credits || 3, 10) || 3;
+          if (!code || !name || !Number.isInteger(courseId) || courseId <= 0 || !Number.isInteger(semester)) {
             return sendError(res, 400, 'Code, name, course, and semester are required');
           }
+          if (!db.prepare('SELECT id FROM courses WHERE id = ?').get(courseId)) {
+            return sendError(res, 400, 'Selected Course does not exist');
+          }
+          const dupSub = db.prepare('SELECT id FROM subjects WHERE upper(code) = ?').get(code);
+          if (dupSub) return sendError(res, 409, `Subject code '${code}' already exists`);
           const resIns = db.prepare(`
             INSERT INTO subjects (code, name, course_id, semester, credits)
             VALUES (?, ?, ?, ?, ?)
-          `).run(code.trim().toUpperCase(), name.trim(), courseId, semester, credits || 3);
-          logAudit(auth.id, auth.username, 'CREATE_SUBJECT', 'subjects', resIns.lastInsertRowid, `Created subject ${code}`, clientIp);
-          return sendJson(res, 201, { success: true, id: resIns.lastInsertRowid });
+          `).run(code, name, courseId, semester, credits);
+          const subIdNum = Number(resIns.lastInsertRowid);
+          logAudit(auth.id, auth.username, 'CREATE_SUBJECT', 'subjects', subIdNum, `Created subject ${code}`, clientIp);
+          return sendJson(res, 201, { success: true, id: subIdNum });
         }
 
         // Staff Allocations Management
@@ -2652,11 +2881,13 @@ const server = http.createServer(async (req, res) => {
 
         if (pathname === '/api/admin/allocations' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { staffId, classId, subjectId, academicYear } = body;
-          if (!staffId || !classId || !subjectId) {
+          const staffId = parseInt(body.staffId, 10);
+          const classId = parseInt(body.classId, 10);
+          const subjectId = parseInt(body.subjectId, 10);
+          const yr = typeof body.academicYear === 'string' && body.academicYear.trim() ? body.academicYear.trim() : '2026-2027';
+          if (!Number.isInteger(staffId) || !Number.isInteger(classId) || !Number.isInteger(subjectId)) {
             return sendError(res, 400, 'Staff, Class, and Subject must be specified');
           }
-          const yr = academicYear || '2026-2027';
           const stmt = db.prepare(`
             INSERT INTO staff_allocations (staff_id, class_id, subject_id, academic_year)
             VALUES (?, ?, ?, ?)
@@ -2690,15 +2921,22 @@ const server = http.createServer(async (req, res) => {
 
         if (pathname === '/api/admin/timetables' && req.method === 'POST') {
           const body = await parseJsonBody(req);
-          const { classId, subjectId, staffId, dayOfWeek, periodNumber, startTime, endTime, roomNumber } = body;
-          if (!classId || !subjectId || !staffId || !dayOfWeek || !periodNumber || !startTime || !endTime) {
+          const classId = parseInt(body.classId, 10);
+          const subjectId = parseInt(body.subjectId, 10);
+          const staffId = parseInt(body.staffId, 10);
+          const dayOfWeek = typeof body.dayOfWeek === 'string' ? body.dayOfWeek.trim() : '';
+          const periodNumber = parseInt(body.periodNumber, 10);
+          const startTime = typeof body.startTime === 'string' ? body.startTime.trim() : '';
+          const endTime = typeof body.endTime === 'string' ? body.endTime.trim() : '';
+          const roomNumber = typeof body.roomNumber === 'string' ? (body.roomNumber.trim() || 'Room 101') : 'Room 101';
+          if (!Number.isInteger(classId) || !Number.isInteger(subjectId) || !Number.isInteger(staffId) || !dayOfWeek || !Number.isInteger(periodNumber) || !startTime || !endTime) {
             return sendError(res, 400, 'All timetable period fields are required');
           }
           const resIns = db.prepare(`
             INSERT INTO timetables (class_id, subject_id, staff_id, day_of_week, period_number, start_time, end_time, room_number)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(classId, subjectId, staffId, dayOfWeek, periodNumber, startTime, endTime, roomNumber || 'Room 101');
-          return sendJson(res, 201, { success: true, id: resIns.lastInsertRowid });
+          `).run(classId, subjectId, staffId, dayOfWeek, periodNumber, startTime, endTime, roomNumber);
+          return sendJson(res, 201, { success: true, id: Number(resIns.lastInsertRowid) });
         }
 
         // System Settings
@@ -2968,7 +3206,9 @@ const server = http.createServer(async (req, res) => {
             `).all();
           }
 
-          const headers = Object.keys(rows[0]);
+          const headers = rows.length > 0
+            ? Object.keys(rows[0])
+            : ['Date', 'Staff ID', 'Faculty Name', 'Role', 'Designation', 'Department', 'Check In', 'Check Out', 'Working Hours', 'Status', 'GPS Verified', 'Face Verified'];
           let csv = headers.join(',') + '\r\n';
           for (const row of rows) {
             const line = headers.map(h => {
@@ -3102,7 +3342,12 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (pathname === '/api/admin/backup/weekly/download' && req.method === 'GET') {
-          const loaded = await cloudSync.loadLatestWeeklySnapshot();
+          let loaded = null;
+          try {
+            loaded = await cloudSync.loadLatestWeeklySnapshot();
+          } catch (loadErr) {
+            return sendError(res, 502, 'Unable to read weekly snapshot: ' + loadErr.message);
+          }
           if (!loaded || !loaded.snapshot) {
             return sendError(res, 404, 'No weekly Sunday backup snapshot saved yet. Click "Run Weekly Backup Now" to create one.');
           }
@@ -3116,7 +3361,12 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (pathname === '/api/admin/backup/weekly/restore' && req.method === 'POST') {
-          const loaded = await cloudSync.loadLatestWeeklySnapshot();
+          let loaded = null;
+          try {
+            loaded = await cloudSync.loadLatestWeeklySnapshot();
+          } catch (loadErr) {
+            return sendError(res, 502, 'Unable to fetch weekly snapshot: ' + loadErr.message);
+          }
           if (!loaded || !loaded.snapshot) {
             return sendError(res, 404, 'No weekly Sunday backup snapshot found to restore.');
           }
@@ -3151,29 +3401,49 @@ const server = http.createServer(async (req, res) => {
     }
 
     fs.stat(filePath, (err, stats) => {
-      if (err || !stats.isFile()) {
+      if (err || !stats || !stats.isFile()) {
         // Fallback to index.html for SPA routing if path doesn't have an extension
         if (!path.extname(pathname)) {
           filePath = path.join(__dirname, 'public', 'index.html');
           return fs.stat(filePath, (sErr, sStats) => {
-            if (sErr) {
-              res.writeHead(404);
+            if (sErr || !sStats || !sStats.isFile()) {
+              if (!res.headersSent) res.writeHead(404);
               return res.end('Not Found');
             }
             return serveFile(filePath, res, sStats);
           });
         }
-        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        if (!res.headersSent) res.writeHead(404, { 'Content-Type': 'text/plain' });
         return res.end('404 Not Found');
       }
       serveFile(filePath, res, stats);
     });
 
   } catch (err) {
-    console.error('Server error:', err);
-    sendError(res, 500, 'Internal Server Error', err.message);
+    console.error('Server error:', err && err.stack ? err.stack : err);
+    if (!res.headersSent && !res.writableEnded) {
+      let statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+      let userMessage = 'Unexpected server error. Please try again.';
+
+      if (err?.statusCode) {
+        userMessage = err.message || userMessage;
+      } else if (err?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+        statusCode = 409;
+        userMessage = 'A record with the same unique value already exists.';
+      } else if (typeof err?.code === 'string' && err.code.startsWith('SQLITE_CONSTRAINT')) {
+        statusCode = 400;
+        userMessage = 'Invalid or missing linked data in request.';
+      } else if (err?.code === 'SQLITE_BUSY' || err?.code === 'SQLITE_LOCKED') {
+        statusCode = 503;
+        userMessage = 'Server database is busy. Please try again in a moment.';
+      }
+
+      sendError(res, statusCode, userMessage, err?.message || null);
+    }
   }
 });
+
+server.requestTimeout = 30000;
 
 function serveFile(filePath, res, stats = null) {
   const ext = path.extname(filePath).toLowerCase();
@@ -3183,6 +3453,7 @@ function serveFile(filePath, res, stats = null) {
   const cacheControl = isMutableEntry ? 'no-cache, must-revalidate' : 'public, max-age=86400';
 
   const sendEntry = (entry) => {
+    if (res.headersSent || res.writableEnded) return;
     const headers = {
       'Content-Type': entry.contentType,
       'Cache-Control': cacheControl,
@@ -3210,13 +3481,17 @@ function serveFile(filePath, res, stats = null) {
 
   fs.readFile(filePath, (err, content) => {
     if (err) {
-      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
       return res.end('Error loading file');
     }
+    let gzipBuf = null;
     const compressible = ['.html', '.css', '.js', '.json', '.svg'].includes(ext) && content.length > 1024;
+    if (compressible) {
+      try { gzipBuf = zlib.gzipSync(content, { level: 6 }); } catch {}
+    }
     const entry = {
       raw: content,
-      gzip: compressible ? zlib.gzipSync(content, { level: 6 }) : null,
+      gzip: gzipBuf,
       contentType,
       mtimeMs: stats ? stats.mtimeMs : Date.now()
     };
@@ -3241,6 +3516,10 @@ async function startServer() {
     console.log(`================================================================`);
   });
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Promise Rejection:', reason);
+});
 
 process.on('SIGTERM', async () => {
   try { await cloudSync.pushCloudBackup({ reason: 'sigterm_shutdown' }); } catch {}

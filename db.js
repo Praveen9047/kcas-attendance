@@ -30,8 +30,9 @@ if (!fs.existsSync(dataDir)) {
 
 const db = new DatabaseSync(DB_PATH);
 
-// Enable WAL mode, memory cache, and foreign keys for maximum performance and integrity
+// Enable WAL mode, busy timeout, memory cache, and foreign keys for maximum performance and reliability
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA busy_timeout = 5000;');
 db.exec('PRAGMA synchronous = NORMAL;');
 db.exec('PRAGMA cache_size = -16000;');
 db.exec('PRAGMA temp_store = MEMORY;');
@@ -42,13 +43,24 @@ function hashPassword(password, salt = null) {
   if (!salt) {
     salt = crypto.randomBytes(16).toString('hex');
   }
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  const hash = crypto.scryptSync(String(password ?? ''), salt, 64).toString('hex');
   return { hash, salt };
 }
 
 function verifyPassword(password, hash, salt) {
-  const checkHash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(checkHash, 'hex'));
+  try {
+    if (typeof password !== 'string' || typeof hash !== 'string' || typeof salt !== 'string' || !hash || !salt) {
+      return false;
+    }
+    const expectedBuf = Buffer.from(hash, 'hex');
+    const checkBuf = crypto.scryptSync(password, salt, 64);
+    if (expectedBuf.length !== checkBuf.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(expectedBuf, checkBuf);
+  } catch (err) {
+    return false;
+  }
 }
 
 // Initialize tables
@@ -426,7 +438,7 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.13', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.14', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('morning_checkin_start', '09:50', 'Morning check-in window start time (09:50 AM)')").run();
@@ -607,6 +619,9 @@ function cleanupDummyData() {
       db.prepare(`DELETE FROM student_daily_attendance WHERE student_id IN (${idPlaceholders})`).run(...dummyIds);
       db.prepare(`DELETE FROM staff_attendance WHERE staff_id IN (${idPlaceholders})`).run(...dummyIds);
       db.prepare(`DELETE FROM correction_requests WHERE staff_id IN (${idPlaceholders}) OR student_id IN (${idPlaceholders})`).run(...dummyIds, ...dummyIds);
+      db.prepare(`DELETE FROM leave_requests WHERE staff_id IN (${idPlaceholders})`).run(...dummyIds);
+      db.prepare(`DELETE FROM leave_balances WHERE staff_id IN (${idPlaceholders})`).run(...dummyIds);
+      db.prepare(`DELETE FROM notifications WHERE user_id IN (${idPlaceholders})`).run(...dummyIds);
       db.prepare(`DELETE FROM staff_allocations WHERE staff_id IN (${idPlaceholders})`).run(...dummyIds);
       db.prepare(`DELETE FROM timetables WHERE staff_id IN (${idPlaceholders})`).run(...dummyIds);
       db.prepare(`DELETE FROM attendance_sessions WHERE staff_id IN (${idPlaceholders})`).run(...dummyIds);

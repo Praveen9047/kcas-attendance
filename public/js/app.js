@@ -149,28 +149,67 @@ const App = {
 
   compressImage(file, maxWidth = 800, quality = 0.72) {
     return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Failed to read image file'));
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onerror = () => resolve(e.target.result);
-        img.onload = () => {
-          let w = img.width;
-          let h = img.height;
-          if (w > maxWidth) {
-            h = Math.round((h * maxWidth) / w);
-            w = maxWidth;
+      if (!file) return reject(new Error('No image selected'));
+      const objectUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file)
+        : null;
+
+      const renderScaled = (img) => {
+        try {
+          let targetW = Math.min(maxWidth, img.width || maxWidth);
+          let q = quality;
+          let result = '';
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const scaleH = img.width ? Math.round((img.height * targetW) / img.width) : Math.round(targetW * 0.75);
+            const canvas = document.createElement('canvas');
+            canvas.width = targetW;
+            canvas.height = Math.max(1, scaleH);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            result = canvas.toDataURL('image/jpeg', q);
+            if (result.length <= 1800000) break;
+            targetW = Math.round(targetW * 0.72);
+            q = Math.max(0.45, q - 0.12);
           }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality));
-        };
-        img.src = e.target.result;
+          resolve(result);
+        } catch (err) {
+          reject(new Error('Failed to process selected image'));
+        }
       };
-      reader.readAsDataURL(file);
+
+      const loadViaDataUrl = () => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Failed to read image file'));
+        reader.onload = (e) => {
+          const raw = e.target.result;
+          const img = new Image();
+          img.onerror = () => {
+            if (typeof raw === 'string' && raw.length <= 2 * 1024 * 1024) {
+              resolve(raw);
+            } else {
+              reject(new Error('Image format not supported or file is too large (max 2MB). Please pick a smaller JPG/PNG photo.'));
+            }
+          };
+          img.onload = () => renderScaled(img);
+          img.src = raw;
+        };
+        reader.readAsDataURL(file);
+      };
+
+      if (objectUrl) {
+        const img = new Image();
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          loadViaDataUrl();
+        };
+        img.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          renderScaled(img);
+        };
+        img.src = objectUrl;
+      } else {
+        loadViaDataUrl();
+      }
     });
   },
 
@@ -552,6 +591,7 @@ const App = {
         desktopTabs.innerHTML = `
           <button class="tab-btn active" data-nav="overview" onclick="App.switchAdminTab('overview')">📊 Overview</button>
           <button class="tab-btn" data-nav="myattendance" onclick="App.switchAdminTab('myattendance')">📸 My Check-In</button>
+          <button class="tab-btn" data-nav="users" onclick="App.switchAdminTab('users')">👥 Staff &amp; HODs</button>
           <button class="tab-btn" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">🏫 Class Duties</button>
           <button class="tab-btn" data-nav="leaves" onclick="App.switchAdminTab('leaves')">🏖️ Leave Status</button>
           <button class="tab-btn" data-nav="reports" onclick="App.switchAdminTab('reports')">📈 Reports</button>
@@ -1728,9 +1768,10 @@ const App = {
   async loadAdminDashboard() {
     try {
       const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
-      const [data, auxRes, acadRes] = await Promise.all([
+      const [data, usersRes, auxRes, acadRes] = await Promise.all([
         API.getAdminDashboard(),
-        isAdminOnly ? API.getAdminUsers().catch(() => ({ users: [] })) : API.getStaffDashboard().catch(() => ({})),
+        API.getAdminUsers().catch(() => ({ users: [] })),
+        isAdminOnly ? Promise.resolve({}) : API.getStaffDashboard().catch(() => ({})),
         API.getAcademicStructure().catch(() => ({ departments: [], classes: [] }))
       ]);
 
@@ -1748,7 +1789,7 @@ const App = {
 
       const qaTitle = document.getElementById('adminQuickActionsTitle');
       if (qaTitle) {
-        qaTitle.textContent = isAdminOnly ? '⚡ Master Admin Quick Actions' : '⚡ College Oversight & Teaching Actions';
+        qaTitle.textContent = isAdminOnly ? '⚡ Master Admin Quick Actions' : '⚡ View-Only Oversight & Own Actions';
       }
       document.querySelectorAll('#adminQuickActionsCard [data-admin-only="true"]').forEach(btn => {
         btn.style.display = isAdminOnly ? '' : 'none';
@@ -1756,6 +1797,23 @@ const App = {
       document.querySelectorAll('#adminQuickActionsCard [data-oversight-only="true"]').forEach(btn => {
         btn.style.display = isAdminOnly ? 'none' : '';
       });
+
+      const usersTitle = document.getElementById('adminUsersHeaderTitle');
+      const usersSubtitle = document.getElementById('adminUsersHeaderSubtitle');
+      const usersActions = document.getElementById('adminUsersHeaderActions');
+      const usersColHeader = document.getElementById('adminUsersActionsColHeader');
+      if (usersTitle) {
+        usersTitle.textContent = isAdminOnly
+          ? '👥 College Accounts (Principal, VP, HOD & Assistant Professor)'
+          : '👥 College Staff & HODs Directory (View Only)';
+      }
+      if (usersSubtitle) {
+        usersSubtitle.textContent = isAdminOnly
+          ? 'Register Principal, Vice Principal, HOD, or Assistant Professor accounts, reset passwords, or remove profiles.'
+          : 'View-only directory — Only Master Administrator can add, edit, reset passwords, or remove profiles.';
+      }
+      if (usersActions) usersActions.style.display = isAdminOnly ? 'flex' : 'none';
+      if (usersColHeader) usersColHeader.style.display = isAdminOnly ? '' : 'none';
 
       const oversightDutySec = document.getElementById('oversightDutySubmissionSection');
       if (oversightDutySec) oversightDutySec.style.display = isAdminOnly ? 'none' : 'block';
@@ -1793,10 +1851,8 @@ const App = {
       this.renderAdminRecentActivities(data.recentActivities || data.recent_activities || []);
 
       // Users & Academic Caches populated cleanly in 1 roundtrip
-      if (isAdminOnly) {
-        this.adminUsersCache = auxRes.users || [];
-        this.filterAdminUsers();
-      }
+      this.adminUsersCache = usersRes.users || [];
+      this.filterAdminUsers();
 
       this.departmentsCache = (acadRes.departments && acadRes.departments.length > 0) ? acadRes.departments : (auxRes.departments || []);
       this.classesCache = (acadRes.classes && acadRes.classes.length > 0) ? acadRes.classes : (auxRes.classes || []);
@@ -1839,6 +1895,10 @@ const App = {
       this.switchAdminTab('myattendance');
     } else if (key === 'myduty' || key === 'duty') {
       this.switchAdminTab('periodlogs');
+    } else if (key === 'view_users') {
+      this.switchAdminTab('users');
+      const search = document.getElementById('adminUserSearchInput');
+      if (search) { search.value = ''; this.filterAdminUsers(); }
     } else if (key === 'users_staff') {
       this.switchAdminTab('users');
       const search = document.getElementById('adminUserSearchInput');
@@ -1876,7 +1936,7 @@ const App = {
 
   switchAdminTab(tab) {
     const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
-    if (!isAdminOnly && ['users', 'settings', 'broadcast', 'audit'].includes(tab)) {
+    if (!isAdminOnly && ['settings', 'broadcast', 'audit'].includes(tab)) {
       tab = 'overview';
     }
     if (isAdminOnly && tab === 'myattendance') {
@@ -1911,6 +1971,12 @@ const App = {
 
     if (tab === 'myattendance') {
       this.renderStaffCalendar().catch(() => {});
+    } else if (tab === 'users') {
+      if (!this.adminUsersCache || this.adminUsersCache.length === 0) {
+        this.loadAdminUsers();
+      } else {
+        this.filterAdminUsers();
+      }
     } else if (tab === 'periodlogs') {
       const oversightDutySec = document.getElementById('oversightDutySubmissionSection');
       if (oversightDutySec) oversightDutySec.style.display = isAdminOnly ? 'none' : 'block';
@@ -2172,8 +2238,12 @@ const App = {
              roleReadable.includes(q);
     });
 
+    const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
+    const actionsColHeader = document.getElementById('adminUsersActionsColHeader');
+    if (actionsColHeader) actionsColHeader.style.display = isAdminOnly ? '' : 'none';
+
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;">No matching accounts found.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${isAdminOnly ? 8 : 7}" style="text-align:center;">No matching accounts found.</td></tr>`;
       return;
     }
 
@@ -2191,6 +2261,7 @@ const App = {
         <td>${this.escapeHtml(u.department_name || ((u.role === 'principal' || u.role === 'vice_principal') ? 'Administration' : '-'))}</td>
         <td style="font-size:12px;">${this.escapeHtml(u.phone || '-')}</td>
         <td><span class="status-badge ${u.is_active === 0 ? 'status-absent' : 'status-present'}">${u.is_active === 0 ? 'INACTIVE' : 'ACTIVE'}</span></td>
+        ${isAdminOnly ? `
         <td>
           <div style="display:flex; gap:6px;">
             <button class="btn btn-outline btn-sm" onclick="App.openEditUserModal(${u.id})" title="Edit Profile">
@@ -2203,12 +2274,16 @@ const App = {
               <span>🗑️</span>
             </button>
           </div>
-        </td>
+        </td>` : ''}
       </tr>
     `).join('');
   },
 
   adminPromptResetPassword(userId, username) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can reset passwords.', 'warning');
+      return;
+    }
     const newPass = prompt(`Enter new password for faculty "${username}" (min 6 chars):`, 'kcas123');
     if (!newPass || !newPass.trim()) return;
 
@@ -2218,6 +2293,10 @@ const App = {
   },
 
   async handleDeleteUser(userId, name) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can remove accounts.', 'warning');
+      return;
+    }
     if (!confirm(`Are you sure you want to permanently remove faculty profile: ${name}?`)) return;
 
     try {
@@ -2265,6 +2344,10 @@ const App = {
   },
 
   openCreateUserModal() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can register accounts.', 'warning');
+      return;
+    }
     this.editingUserId = null;
     this.newUserPhotoBase64 = null;
     const form = document.getElementById('createUserForm');
@@ -2283,6 +2366,10 @@ const App = {
   },
 
   openEditUserModal(userId) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can edit user accounts.', 'warning');
+      return;
+    }
     const u = this._adminUsersMap[userId];
     if (!u) {
       this.showToast('Account details not found.', 'error');
@@ -2378,6 +2465,10 @@ const App = {
 
   async handleCreateUser(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can create or modify accounts.', 'warning');
+      return;
+    }
 
     const role = document.getElementById('newUserRole').value;
     const fullName = document.getElementById('newFullName').value.trim();
@@ -2707,6 +2798,10 @@ const App = {
 
   async handleSubmitLeaveReview(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can accept or reject leave requests.', 'warning');
+      return;
+    }
 
     const leaveId = document.getElementById('reviewLeaveId').value;
     const status = document.getElementById('reviewLeaveStatusSelect').value;
@@ -2718,11 +2813,7 @@ const App = {
       this.closeReviewLeaveModal();
       document.getElementById('reviewLeaveForm').reset();
 
-      if (this.currentUser.role === 'hod') {
-        await this.loadHodDashboard();
-      } else if (this.currentUser.role === 'admin') {
-        await Promise.all([this.loadAdminLeaves(), this.loadAdminDashboard()]);
-      }
+      await Promise.all([this.loadAdminLeaves(), this.loadAdminDashboard()]);
     } catch (err) {
       this.showToast(err.message, 'error');
     }
@@ -2890,22 +2981,29 @@ const App = {
 
     if (isEdit && this.currentUser) {
       const u = this.currentUser;
+      const isLeadershipOversight = u.role === 'principal' || u.role === 'vice_principal';
       this.editProfilePhotoBase64 = null;
       const photoInput = document.getElementById('editProfilePhotoInput');
       if (photoInput) photoInput.value = '';
 
       const deptSelect = document.getElementById('editProfileDept');
       this.populateDeptSelectOptions(deptSelect, 'All Departments / Administration');
-      if (deptSelect) deptSelect.value = u.department_id ? String(u.department_id) : '';
+      if (deptSelect) {
+        deptSelect.value = u.department_id ? String(u.department_id) : '';
+        deptSelect.disabled = Boolean(isLeadershipOversight);
+      }
 
       const nameEl = document.getElementById('editProfileName');
       const desigEl = document.getElementById('editProfileDesig');
       const phoneEl = document.getElementById('editProfilePhone');
       const emailEl = document.getElementById('editProfileEmail');
       const addrEl = document.getElementById('editProfileAddress');
+      const lockedNote = document.getElementById('editProfileLockedNote');
 
       if (nameEl) nameEl.value = u.full_name || '';
       this.setSelectValueWithFallback(desigEl, u.designation || this.formatRoleLabel(u.role));
+      if (desigEl) desigEl.disabled = Boolean(isLeadershipOversight);
+      if (lockedNote) lockedNote.style.display = isLeadershipOversight ? 'block' : 'none';
       if (phoneEl) phoneEl.value = u.phone || '';
       if (emailEl) emailEl.value = u.email || '';
       if (addrEl) addrEl.value = u.address || '';
@@ -2941,6 +3039,7 @@ const App = {
   async handleSaveMyProfile(e) {
     if (e && e.preventDefault) e.preventDefault();
 
+    const isLeadershipOversight = this.currentUser && (this.currentUser.role === 'principal' || this.currentUser.role === 'vice_principal');
     const fullName = document.getElementById('editProfileName').value.trim();
     const designation = document.getElementById('editProfileDesig').value;
     const deptVal = document.getElementById('editProfileDept').value;
@@ -2962,12 +3061,14 @@ const App = {
     try {
       const payload = {
         fullName,
-        designation,
-        departmentId: deptVal ? parseInt(deptVal, 10) : null,
         phone,
         email,
         address
       };
+      if (!isLeadershipOversight) {
+        payload.designation = designation;
+        payload.departmentId = deptVal ? parseInt(deptVal, 10) : null;
+      }
       if (this.editProfilePhotoBase64) payload.photoUrl = this.editProfilePhotoBase64;
 
       const res = await API.updateMyProfile(payload);
@@ -3227,6 +3328,10 @@ const App = {
   },
 
   openCsvImportModal() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can bulk import accounts.', 'warning');
+      return;
+    }
     const modal = document.getElementById('csvImportModal');
     if (modal) modal.style.display = 'flex';
   },
@@ -3249,6 +3354,10 @@ const App = {
   },
 
   async submitCsvImport() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can bulk import accounts.', 'warning');
+      return;
+    }
     const textInput = document.getElementById('csvTextInput');
     const csvData = textInput ? textInput.value.trim() : '';
 
@@ -3269,6 +3378,10 @@ const App = {
 
   async handleSendBroadcast(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can send broadcasts.', 'warning');
+      return;
+    }
 
     const title = document.getElementById('broadcastTitleInput').value.trim();
     const message = document.getElementById('broadcastMessageInput').value.trim();
@@ -3295,6 +3408,10 @@ const App = {
 
   async handleSaveSettings(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (!this.currentUser || this.currentUser.role !== 'admin') {
+      this.showToast('Only Master Administrator can change system settings.', 'warning');
+      return;
+    }
 
     const lat = document.getElementById('settingCampusLat').value;
     const lng = document.getElementById('settingCampusLng').value;

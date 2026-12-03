@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.13">
+  <link rel="stylesheet" href="css/style.css?v=1.2.14">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -845,6 +845,7 @@
         <div class="oversight-mobile-tabs-grid">
           <button class="tab-btn active" data-nav="overview" onclick="App.switchAdminTab('overview')">📊 Overview</button>
           <button class="tab-btn" data-nav="myattendance" onclick="App.switchAdminTab('myattendance')">📸 My Check-In</button>
+          <button class="tab-btn" data-nav="users" onclick="App.switchAdminTab('users')">👥 Staff &amp; HODs</button>
           <button class="tab-btn" data-nav="periodlogs" onclick="App.switchAdminTab('periodlogs')">📋 Class Duties</button>
           <button class="tab-btn" data-nav="leaves" onclick="App.switchAdminTab('leaves')">🏖️ Leave Status</button>
           <button class="tab-btn" data-nav="reports" onclick="App.switchAdminTab('reports')">📈 Reports</button>
@@ -865,9 +866,9 @@
                   <h2 id="oversightUserName" style="font-size:17px; color:#B91C1C;">College Oversight</h2>
                   <span id="oversightRoleTag" class="role-tag" style="background:#B91C1C;">PRINCIPAL</span>
                 </div>
-                <p style="font-size:12px; color:#64748B; margin-top:2px;">College Oversight &amp; Teaching Portal • Daily Attendance, Biometric Check-In/Out &amp; Class Duties</p>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">View-Only College Oversight • Own Biometric Check-In/Out, Class Duties &amp; Personal Profile Only</p>
               </div>
-              <span class="status-badge status-present">OVERSIGHT + TEACHING</span>
+              <span class="status-badge status-present">VIEW-ONLY + OWN CHECK-IN</span>
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid #FECDD3;">
               <div style="font-size:12px; color:#475569;">
@@ -945,6 +946,10 @@
               <div class="quick-action-btn" data-oversight-only="true" style="display:none;" onclick="App.adminQuickAction('myduty')">
                 <span class="quick-action-icon">📝</span>
                 <span class="quick-action-label">Submit Class Duty</span>
+              </div>
+              <div class="quick-action-btn" data-oversight-only="true" style="display:none;" onclick="App.adminQuickAction('view_users')">
+                <span class="quick-action-icon">👥</span>
+                <span class="quick-action-label">Staff &amp; HODs (View)</span>
               </div>
               <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('users_staff')">
                 <span class="quick-action-icon">👨‍🏫</span>
@@ -1141,10 +1146,10 @@
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h3 class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 College Accounts (Principal, VP, HOD & Assistant Professor)</h3>
-                <p style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, Vice Principal, HOD, or Assistant Professor accounts, reset passwords, or remove profiles.</p>
+                <h3 id="adminUsersHeaderTitle" class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 College Accounts (Principal, VP, HOD & Assistant Professor)</h3>
+                <p id="adminUsersHeaderSubtitle" style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, Vice Principal, HOD, or Assistant Professor accounts, reset passwords, or remove profiles.</p>
               </div>
-              <div style="display:flex; gap:8px;">
+              <div id="adminUsersHeaderActions" style="display:flex; gap:8px;">
                 <button class="btn btn-primary btn-sm" onclick="App.openCreateUserModal()">➕ Add Account</button>
                 <button class="btn btn-outline btn-sm" onclick="App.openCsvImportModal()">📥 Bulk CSV</button>
                 <button class="btn btn-outline btn-sm" onclick="App.switchAdminTab('settings')">☁️ Cloud Backup</button>
@@ -1166,7 +1171,7 @@
                     <th>Department</th>
                     <th>Phone</th>
                     <th>Status</th>
-                    <th>Actions</th>
+                    <th id="adminUsersActionsColHeader">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="adminUsersTableBody">
@@ -1738,7 +1743,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.13
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.14
         </div>
       </div>
 
@@ -1795,7 +1800,7 @@
     </div>
   </div>
 
-  <!-- Modal: Review Leave (HOD & Admin) -->
+  <!-- Modal: Review Leave (Master Admin Only) -->
   <div id="reviewLeaveModal" class="modal-overlay" style="display:none;">
     <div class="modal-content" style="max-width:460px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
@@ -2121,6 +2126,9 @@
             </select>
           </div>
         </div>
+        <div id="editProfileLockedNote" style="display:none; font-size:11px; color:#64748B; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:8px; padding:7px 10px; margin-bottom:10px;">
+          🔒 Designation &amp; Department can only be changed by Master Administrator. You can edit your personal details &amp; profile photo here.
+        </div>
 
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
           <div class="form-group">
@@ -2220,16 +2228,15 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.2.1 (Release Build 7)</div>
+        <div><strong>Current Version:</strong> 1.2.14 (Release Build 14)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> December 2, 2026</div>
-        <div><strong>Release Notes (v1.2.1):</strong>
+        <div><strong>Last Updated:</strong> December 3, 2026</div>
+        <div><strong>Release Notes (v1.2.14):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
             <li>5 Official Roles: Admin, Principal, Vice Principal, HOD, and Assistant Professor.</li>
-            <li>Daily Biometric Attendance (Face + 100m GPS Check-In / Check-Out) & Periods 1–5 Class Duty Submission for Principal, Vice Principal, HOD & Assistant Professor.</li>
-            <li>Principal & Vice Principal College Oversight + Personal Teaching Portal.</li>
-            <li>College Schedule: 10:00 AM – 03:00 PM (Periods 1–5) & 09:50–10:10 AM Check-In Window with Late Timing.</li>
-            <li>Master Administrator-only Leave Approvals & dedicated Profile Details view.</li>
+            <li>Master Administrator-only full controls, system settings, cloud/weekly backups &amp; Leave Approvals (Accept/Reject).</li>
+            <li>Principal &amp; Vice Principal View-Only College Oversight + Own Biometric Attendance, Class Duty &amp; Personal Profile edit.</li>
+            <li>Weekly Sunday Automatic Cloud &amp; Local Snapshot Backup + Stability Hardening.</li>
           </ul>
         </div>
       </div>
@@ -2248,7 +2255,7 @@
         <p style="margin-bottom:8px;"><strong>1. Institutional Use:</strong> This application is the official property of Krishna College of Arts and Science, Karur. Access is restricted to authorized faculty staff, HODs, and administrators.</p>
         <p style="margin-bottom:8px;"><strong>2. Attendance Integrity:</strong> Staff must physically mark attendance on campus. Any attempt to spoof GPS location or use unauthorized photographs constitutes academic misconduct.</p>
         <p style="margin-bottom:8px;"><strong>3. Class Duty Compliance:</strong> Faculty members are expected to record lesson topics and photo proofs for all designated class periods daily.</p>
-        <p><strong>4. Leave Protocol:</strong> Leaves must be submitted in advance and are subject to approval by the Principal / Master Administrator.</p>
+        <p><strong>4. Leave Protocol:</strong> Leaves must be submitted in advance and are subject to approval strictly by the Master Administrator.</p>
       </div>
       <button class="btn btn-primary" onclick="App.closeTermsModal()" style="width:100%; margin-top:14px;">Accept</button>
     </div>
@@ -2289,8 +2296,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.13" defer></script>
-  <script src="js/api.js?v=1.2.13" defer></script>
-  <script src="js/app.js?v=1.2.13" defer></script>
+  <script src="js/charts.js?v=1.2.14" defer></script>
+  <script src="js/api.js?v=1.2.14" defer></script>
+  <script src="js/app.js?v=1.2.14" defer></script>
 </body>
 </html>
