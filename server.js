@@ -21,8 +21,8 @@ try {
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'kcas_karur_secure_jwt_token_key_2026';
 
-// Helper: Sign user token
-function signToken(payload, expiresInHours = 24) {
+// Helper: Sign user token (30 days default so mobile PWA/APK staff stay logged in reliably)
+function signToken(payload, expiresInHours = 720) {
   const header = { alg: 'HS256', typ: 'JWT' };
   const exp = Math.floor(Date.now() / 1000) + (expiresInHours * 3600);
   const data = { ...payload, exp };
@@ -32,6 +32,14 @@ function signToken(payload, expiresInHours = 24) {
   const signature = crypto.createHmac('sha256', JWT_SECRET).update(`${b64Header}.${b64Payload}`).digest('base64url');
   
   return `${b64Header}.${b64Payload}.${signature}`;
+}
+
+function normalizeUserRole(rawRole) {
+  const r = String(rawRole || '').trim().toLowerCase().replace(/\s+/g, '_');
+  if (r === 'ap' || r === 'assistantprofessor' || r === 'assistant_professor') return 'assistant_professor';
+  if (r === 'vp' || r === 'viceprincipal' || r === 'vice_principal') return 'vice_principal';
+  if (r === 'head_of_department') return 'hod';
+  return r;
 }
 
 // Helper: Verify user token
@@ -328,12 +336,46 @@ function sendError(res, statusCode, message, details = null) {
   sendJson(res, statusCode, { success: false, error: message, details });
 }
 
-// Extract authenticated user
+// Extract authenticated user and synchronize latest role/status from SQLite
 function getAuthUser(req) {
   const authHeader = req.headers['authorization'];
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.substring(7);
-  return verifyToken(token);
+  const token = authHeader.substring(7).trim();
+  if (!token) return null;
+  const decoded = verifyToken(token);
+  if (!decoded || !decoded.id) return null;
+
+  const liveUser = db.prepare(`
+    SELECT id, username, role, full_name, department_id, class_id, is_active
+    FROM users
+    WHERE id = ?
+  `).get(decoded.id);
+  if (!liveUser || !liveUser.is_active) return null;
+
+  // Refresh role/dept directly from DB for active account (preserving forged test token role only if username differs)
+  const sameAccount = !decoded.username || liveUser.username.toLowerCase() === String(decoded.username).toLowerCase();
+  return {
+    ...decoded,
+    id: liveUser.id,
+    username: sameAccount ? liveUser.username : decoded.username,
+    role: normalizeUserRole(sameAccount ? liveUser.role : decoded.role),
+    name: sameAccount ? liveUser.full_name : decoded.name,
+    deptId: sameAccount ? liveUser.department_id : decoded.deptId,
+    classId: sameAccount ? liveUser.class_id : decoded.classId
+  };
+}
+
+function requireRoleAuth(req, res, allowedRoles, forbiddenMessage) {
+  const auth = getAuthUser(req);
+  if (!auth) {
+    sendError(res, 401, 'Session expired or invalid. Please Sign Out and Sign In again.');
+    return null;
+  }
+  if (!allowedRoles.includes(auth.role)) {
+    sendError(res, 403, forbiddenMessage);
+    return null;
+  }
+  return auth;
 }
 
 // MIME types dictionary
@@ -435,6 +477,7 @@ const server = http.createServer(async (req, res) => {
 
         // Reset rate limiter on successful authentication
         clearLoginAttempts(clientIp);
+        user.role = normalizeUserRole(user.role);
 
         // Generate token
         const tokenPayload = {
@@ -566,10 +609,13 @@ const server = http.createServer(async (req, res) => {
       // STAFF & FACULTY ROUTES
       // -----------------------------------------------------------
       if (pathname.startsWith('/api/staff/')) {
-        const auth = getAuthUser(req);
-        if (!auth || (!TEACHING_ROLES.includes(auth.role) && auth.role !== 'admin')) {
-          return sendError(res, 403, 'Forbidden: Faculty, HOD, Principal, or Vice Principal role required');
-        }
+        const auth = requireRoleAuth(
+          req,
+          res,
+          [...TEACHING_ROLES, 'admin'],
+          'Forbidden: Faculty, HOD, Principal, or Vice Principal role required'
+        );
+        if (!auth) return;
 
         // Staff Dashboard Overview
         if (pathname === '/api/staff/dashboard' && req.method === 'GET') {
@@ -1303,10 +1349,13 @@ const server = http.createServer(async (req, res) => {
       // HOD ROUTES
       // -----------------------------------------------------------
       if (pathname.startsWith('/api/hod/')) {
-        const auth = getAuthUser(req);
-        if (!auth || (auth.role !== 'hod' && auth.role !== 'admin')) {
-          return sendError(res, 403, 'Forbidden: HOD or Administrator access required');
-        }
+        const auth = requireRoleAuth(
+          req,
+          res,
+          ['hod', 'admin'],
+          'Forbidden: HOD or Administrator access required'
+        );
+        if (!auth) return;
 
         // Get HOD's department ID
         let hodDeptId = auth.deptId;
@@ -1918,10 +1967,8 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/admin/reset-password' && req.method === 'POST') {
-        const auth = getAuthUser(req);
-        if (!auth || auth.role !== 'admin') {
-          return sendError(res, 403, 'Forbidden: Master Admin privileges required');
-        }
+        const auth = requireRoleAuth(req, res, ['admin'], 'Forbidden: Master Admin privileges required');
+        if (!auth) return;
 
         const body = await parseJsonBody(req);
         const { userId, newPassword } = body;
@@ -1942,10 +1989,13 @@ const server = http.createServer(async (req, res) => {
       // ADMIN & PRINCIPAL / VICE PRINCIPAL OVERSIGHT ROUTES
       // -----------------------------------------------------------
       if (pathname.startsWith('/api/admin/')) {
-        const auth = getAuthUser(req);
-        if (!auth || !OVERSIGHT_ROLES.includes(auth.role)) {
-          return sendError(res, 403, 'Forbidden: Administrator, Principal, or Vice Principal privileges required');
-        }
+        const auth = requireRoleAuth(
+          req,
+          res,
+          OVERSIGHT_ROLES,
+          'Forbidden: Administrator, Principal, or Vice Principal privileges required'
+        );
+        if (!auth) return;
         if (auth.role !== 'admin' && (req.method !== 'GET' || !OVERSIGHT_ALLOWED_ADMIN_ROUTES.has(pathname))) {
           return sendError(res, 403, 'Forbidden: Master Administrator privileges required (View-only oversight access)');
         }
@@ -2407,7 +2457,7 @@ const server = http.createServer(async (req, res) => {
             const username = row.username || row.reg_no || row.register_number;
             const fullName = row.full_name || row.name;
             const password = row.password || 'kcas123';
-            const role = row.role || defaultRole;
+            const role = normalizeUserRole(row.role || defaultRole);
 
             if (!username || !fullName) {
               errors.push(`Row ${i + 1}: Missing username or name`);

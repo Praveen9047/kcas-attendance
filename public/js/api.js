@@ -48,6 +48,13 @@ const API = {
 
       if (!response.ok) {
         const errorMsg = data.error || data.message || `Request failed (${response.status})`;
+        if (response.status === 401 && !url.includes('/api/auth/login')) {
+          this.clearAuth();
+          const appRef = typeof App !== 'undefined' ? App : (typeof window !== 'undefined' ? window.App : null);
+          if (appRef && typeof appRef.handleSessionExpired === 'function') {
+            appRef.handleSessionExpired(errorMsg);
+          }
+        }
         throw new Error(errorMsg);
       }
 

@@ -211,6 +211,7 @@ const App = {
         this.currentUser = user;
         this.renderHeader();
         this.routeToDashboard(user.role);
+        this.verifyStoredSession();
       } else {
         this.showLogin();
         // Warm up backend silently while user types credentials
@@ -329,7 +330,37 @@ const App = {
   // -------------------------------------------------------------
   // Authentication & Session
   // -------------------------------------------------------------
+  async verifyStoredSession() {
+    try {
+      const res = await API.getMe();
+      if (res && res.user) {
+        const prevRole = this.currentUser?.role;
+        this.currentUser = res.user;
+        const tok = API.getToken();
+        if (tok) API.setAuth(tok, res.user);
+        this.renderHeader();
+        if (prevRole && res.user.role && prevRole !== res.user.role) {
+          this.routeToDashboard(res.user.role);
+        }
+      }
+    } catch (e) {}
+  },
+
+  handleSessionExpired(message = 'Session expired. Please sign in again.') {
+    if (this._handlingSessionExpiry) return;
+    this._handlingSessionExpiry = true;
+    try {
+      this.closeFaceAuthModal();
+    } catch (e) {}
+    API.clearAuth();
+    this.currentUser = null;
+    this.showLogin();
+    this.showToast(message || 'Session expired. Please sign in again.', 'warning');
+    setTimeout(() => { this._handlingSessionExpiry = false; }, 1500);
+  },
+
   async handleLogin(e) {
+    this._handlingSessionExpiry = false;
     if (e && e.preventDefault) e.preventDefault();
 
     const username = document.getElementById('loginUsername').value.trim();
@@ -3218,6 +3249,8 @@ const App = {
     }
   }
 };
+
+window.App = App;
 
 window.addEventListener('DOMContentLoaded', () => {
   App.init();
