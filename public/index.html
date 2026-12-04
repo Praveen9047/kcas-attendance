@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.15">
+  <link rel="stylesheet" href="css/style.css?v=1.2.16">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -73,7 +73,7 @@
             <span style="font-size:20px;">🏛️</span>
             <div>
               <strong style="font-size:12px; color:#B91C1C; display:block;">College Staff Attendance & Management System</strong>
-              <span style="font-size:11px; color:#64748B;">Sign in with Admin, Principal, Vice Principal, HOD, or Assistant Professor credentials.</span>
+              <span style="font-size:11px; color:#64748B;">Sign in with Admin, Principal, Vice Principal, HOD, Assistant Professor, Office Staff, Lab Staff, or Watchman credentials.</span>
             </div>
           </div>
         </div>
@@ -261,6 +261,7 @@
         </div>
       </div>
 
+      <div id="staffClassDutySection">
       <!-- Class Period Duty & Teaching Activity Log Form -->
       <div class="card" style="border: 2px solid #FECDD3;">
         <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 16px -20px; padding:14px 20px;">
@@ -373,6 +374,7 @@
             </tbody>
           </table>
         </div>
+      </div>
       </div>
 
       <!-- Staff Monthly Attendance History -->
@@ -1033,6 +1035,37 @@
             </div>
           </div>
 
+          <!-- Separate Non-Teaching / Support Staff Daily Attendance (Office Staff, Lab Staff, Watchman) -->
+          <div class="card" id="adminSupportAttendanceCard" style="margin-top:16px; border: 1.5px solid #DBEAFE;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#1E3A8A;">🛡️ Non-Teaching &amp; Support Staff Attendance Today</h3>
+                <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Office Staff, Lab Staff &amp; Watchman daily Face + 100m GPS check-in logs (separate from Teaching Faculty totals).</p>
+              </div>
+              <span id="adminSupportSummaryText" style="font-size:11px; font-weight:700; color:#1E40AF; background:#EFF6FF; border:1px solid #BFDBFE; padding:4px 10px; border-radius:999px;">
+                Total: 0 • Present: 0 • Working: 0 • Leave: 0
+              </span>
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Staff Name</th>
+                    <th>Role</th>
+                    <th>Department / Unit</th>
+                    <th>Check In</th>
+                    <th>Check Out</th>
+                    <th>GPS Verification</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="adminSupportCheckInBody">
+                  <tr><td colspan="7" style="text-align:center;">No non-teaching support staff registered yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <!-- Recent Activities Section -->
           <div class="card" style="margin-top:16px;">
             <div class="card-header">
@@ -1150,8 +1183,8 @@
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h3 id="adminUsersHeaderTitle" class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 College Accounts (Principal, VP, HOD & Assistant Professor)</h3>
-                <p id="adminUsersHeaderSubtitle" style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, Vice Principal, HOD, or Assistant Professor accounts, reset passwords, or remove profiles.</p>
+                <h3 id="adminUsersHeaderTitle" class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 College Accounts (Faculty, Support Staff &amp; Leadership)</h3>
+                <p id="adminUsersHeaderSubtitle" style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, VP, HOD, Assistant Professor, Office Staff, Lab Staff, or Watchman accounts, reset passwords, or remove profiles.</p>
               </div>
               <div id="adminUsersHeaderActions" style="display:flex; gap:8px;">
                 <button class="btn btn-primary btn-sm" onclick="App.openCreateUserModal()">➕ Add Account</button>
@@ -1161,7 +1194,7 @@
             </div>
 
             <div style="display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap;">
-              <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search by name, ID, role (principal, vice principal, hod, assistant professor), department..." oninput="App.filterAdminUsers()">
+              <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search by name, ID, role (principal, hod, assistant professor, office staff, lab staff, watchman), department..." oninput="App.filterAdminUsers()">
             </div>
 
             <div class="table-container">
@@ -1582,9 +1615,12 @@
               <div class="form-group">
                 <label class="form-label" for="broadcastTargetSelect">Recipient Role</label>
                 <select id="broadcastTargetSelect" class="form-select">
-                  <option value="all">All Faculty & HODs</option>
+                  <option value="all">All Faculty, Support Staff &amp; HODs</option>
                   <option value="hod">HODs Only</option>
-                  <option value="staff">Staff Only</option>
+                  <option value="staff">Teaching Staff Only</option>
+                  <option value="office_staff">Office Staff Only</option>
+                  <option value="lab_staff">Lab Staff Only</option>
+                  <option value="watchman">Watchman Only</option>
                 </select>
               </div>
               <button type="submit" class="btn btn-primary btn-lg">
@@ -1877,7 +1913,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.15
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.16
         </div>
       </div>
 
@@ -2112,6 +2148,9 @@
           <select id="newUserRole" class="form-select" onchange="App.handleNewUserRoleChange()">
             <option value="assistant_professor" selected>Assistant Professor</option>
             <option value="hod">Head of Department (HOD)</option>
+            <option value="office_staff">Office Staff</option>
+            <option value="lab_staff">Lab Staff</option>
+            <option value="watchman">Watchman / Security</option>
             <option value="principal">Principal</option>
             <option value="vice_principal">Vice Principal</option>
           </select>
@@ -2149,6 +2188,12 @@
               <option value="Associate Professor">Associate Professor</option>
               <option value="Head of Department (HOD)">Head of Department (HOD)</option>
               <option value="Professor">Professor</option>
+              <option value="Office Staff">Office Staff</option>
+              <option value="Administrative Staff">Administrative Staff</option>
+              <option value="Lab Staff">Lab Staff</option>
+              <option value="Lab Technician">Lab Technician</option>
+              <option value="Watchman">Watchman</option>
+              <option value="Security Guard">Security Guard</option>
               <option value="Principal">Principal</option>
               <option value="Vice Principal">Vice Principal</option>
             </select>
@@ -2248,6 +2293,12 @@
               <option value="Associate Professor">Associate Professor</option>
               <option value="Head of Department (HOD)">Head of Department (HOD)</option>
               <option value="Professor">Professor</option>
+              <option value="Office Staff">Office Staff</option>
+              <option value="Administrative Staff">Administrative Staff</option>
+              <option value="Lab Staff">Lab Staff</option>
+              <option value="Lab Technician">Lab Technician</option>
+              <option value="Watchman">Watchman</option>
+              <option value="Security Guard">Security Guard</option>
               <option value="Principal">Principal</option>
               <option value="Vice Principal">Vice Principal</option>
             </select>
@@ -2362,14 +2413,14 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.2.15 (Release Build 15)</div>
+        <div><strong>Current Version:</strong> 1.2.16 (Release Build 16)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> December 3, 2026</div>
-        <div><strong>Release Notes (v1.2.15):</strong>
+        <div><strong>Last Updated:</strong> December 4, 2026</div>
+        <div><strong>Release Notes (v1.2.16):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
-            <li>5 Official Roles: Admin, Principal, Vice Principal, HOD, and Assistant Professor.</li>
-            <li>Master Administrator-only Protrack365 College Bus Live GPS Monitor &amp; Map.</li>
-            <li>Master Administrator-only full controls, system settings, cloud/weekly backups &amp; Leave Approvals (Accept/Reject).</li>
+            <li>Support Staff Accounts &amp; Logins: Office Staff, Lab Staff, and Watchman roles with Daily Check-In/Out, Calendar, Leave Application, and Profile editing.</li>
+            <li>Dedicated Support Staff Attendance section on Overview (isolated from Teaching Faculty &amp; HOD metrics).</li>
+            <li>Master Administrator-only Protrack365 College Bus Live GPS Monitor, full system controls &amp; Leave Approvals (Accept/Reject).</li>
             <li>Principal &amp; Vice Principal View-Only College Oversight + Own Biometric Attendance, Class Duty &amp; Personal Profile edit.</li>
           </ul>
         </div>
@@ -2469,8 +2520,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.15" defer></script>
-  <script src="js/api.js?v=1.2.15" defer></script>
-  <script src="js/app.js?v=1.2.15" defer></script>
+  <script src="js/charts.js?v=1.2.16" defer></script>
+  <script src="js/api.js?v=1.2.16" defer></script>
+  <script src="js/app.js?v=1.2.16" defer></script>
 </body>
 </html>

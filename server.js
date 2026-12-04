@@ -38,10 +38,13 @@ function signToken(payload, expiresInHours = 720) {
 }
 
 function normalizeUserRole(rawRole) {
-  const r = String(rawRole || '').trim().toLowerCase().replace(/\s+/g, '_');
+  const r = String(rawRole || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (r === 'ap' || r === 'assistantprofessor' || r === 'assistant_professor') return 'assistant_professor';
   if (r === 'vp' || r === 'viceprincipal' || r === 'vice_principal') return 'vice_principal';
   if (r === 'head_of_department') return 'hod';
+  if (r === 'office' || r === 'officestaff' || r === 'office_staff' || r === 'non_teaching' || r === 'clerk') return 'office_staff';
+  if (r === 'lab' || r === 'labstaff' || r === 'lab_staff' || r === 'lab_assistant' || r === 'labassistant' || r === 'lab_technician') return 'lab_staff';
+  if (r === 'watchman' || r === 'security' || r === 'security_guard' || r === 'guard' || r === 'night_watchman') return 'watchman';
   return r;
 }
 
@@ -77,7 +80,9 @@ const PERIOD_SLOTS = {
 
 const FACULTY_ROLES = ['staff', 'assistant_professor'];
 const TEACHING_ROLES = ['staff', 'assistant_professor', 'hod', 'principal', 'vice_principal'];
-const LEAVE_APPLICANT_ROLES = ['staff', 'assistant_professor', 'hod'];
+const NON_TEACHING_ROLES = ['office_staff', 'lab_staff', 'watchman'];
+const DAILY_CHECKIN_ROLES = [...TEACHING_ROLES, ...NON_TEACHING_ROLES];
+const LEAVE_APPLICANT_ROLES = ['staff', 'assistant_professor', 'hod', ...NON_TEACHING_ROLES];
 const OVERSIGHT_ROLES = ['admin', 'principal', 'vice_principal'];
 const OVERSIGHT_ALLOWED_ADMIN_ROUTES = new Set([
   '/api/admin/dashboard',
@@ -476,7 +481,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.15', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.16', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -679,8 +684,8 @@ const server = http.createServer(async (req, res) => {
         const auth = requireRoleAuth(
           req,
           res,
-          [...TEACHING_ROLES, 'admin'],
-          'Forbidden: Faculty, HOD, Principal, or Vice Principal role required'
+          [...DAILY_CHECKIN_ROLES, 'admin'],
+          'Forbidden: Staff, Faculty, HOD, Principal, or Vice Principal role required'
         );
         if (!auth) return;
 
@@ -774,17 +779,20 @@ const server = http.createServer(async (req, res) => {
             todayAttendance.check_in_time_12hr = todayAttendance.check_in_time ? formatTime12Hr(todayAttendance.check_in_time) : null;
           }
 
+          const isNonTeaching = NON_TEACHING_ROLES.includes(auth.role);
+
           return sendJson(res, 200, {
             success: true,
             today,
             user: staffUserRow || auth,
+            isNonTeaching,
             todayAttendance: todayAttendance || null,
             today_check_in: todayAttendance || null,
             departments,
-            classes,
-            subjects,
-            myTodayLogs,
-            todayCompletedCount: myTodayLogs.length,
+            classes: isNonTeaching ? [] : classes,
+            subjects: isNonTeaching ? [] : subjects,
+            myTodayLogs: isNonTeaching ? [] : myTodayLogs,
+            todayCompletedCount: isNonTeaching ? 0 : myTodayLogs.length,
             leaveBalance,
             leave_balances: leaveBalance,
             activeLeaveToday: activeLeaveToday || null,
@@ -803,6 +811,9 @@ const server = http.createServer(async (req, res) => {
 
         // Staff / HOD / Principal / VP Logs Class Period Activity & Lesson Photo Proof
         if (pathname === '/api/staff/period-log' && req.method === 'POST') {
+          if (NON_TEACHING_ROLES.includes(auth.role)) {
+            return sendError(res, 403, 'Forbidden: Class Period Duty is restricted to Teaching Faculty, HOD, Principal, and Vice Principal.');
+          }
           const body = await parseJsonBody(req);
           let departmentId = body.departmentId || body.department_id;
           let classId = body.classId || body.class_id;
@@ -948,6 +959,9 @@ const server = http.createServer(async (req, res) => {
 
         // Get My Submitted Period Logs
         if (pathname === '/api/staff/my-period-logs' && req.method === 'GET') {
+          if (NON_TEACHING_ROLES.includes(auth.role)) {
+            return sendError(res, 403, 'Forbidden: Class Period Duty logs are only available for Teaching Faculty and Leadership.');
+          }
           const date = parsedUrl.searchParams.get('date') || getIstDate();
           const logs = db.prepare(`
             SELECT s.id, s.session_uuid, s.date, s.start_time, s.start_time as period_time, s.end_time, s.period_number,
@@ -1184,6 +1198,11 @@ const server = http.createServer(async (req, res) => {
           `).all(auth.id, `${month}%`);
 
           return sendJson(res, 200, { success: true, month, records });
+        }
+
+        // Guard: Non-teaching roles (Office Staff, Lab Staff, Watchman) do not teach classes or manage sessions/corrections
+        if (NON_TEACHING_ROLES.includes(auth.role)) {
+          return sendError(res, 403, 'Forbidden: Class sessions and student attendance corrections are restricted to Teaching Faculty.');
         }
 
         // Guard: Principal & Vice Principal can submit only their own biometric check-in/out & class duty (no session/correction mutations)
@@ -2202,12 +2221,13 @@ const server = http.createServer(async (req, res) => {
           const classCount = db.prepare("SELECT COUNT(*) as count FROM classes").get().count;
           const totalFaculty = staffCount + hodCount;
 
-          // Today's staff attendance metrics
+          // Today's Teaching Faculty & Leadership attendance metrics (strictly separate from non-teaching support staff)
           const presentStaffRows = db.prepare(`
             SELECT sa.*, u.full_name, u.role
             FROM staff_attendance sa
             JOIN users u ON sa.staff_id = u.id
             WHERE sa.date = ? AND sa.check_in_time IS NOT NULL
+              AND u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal')
           `).all(today);
 
           const presentToday = presentStaffRows.length;
@@ -2219,13 +2239,14 @@ const server = http.createServer(async (req, res) => {
             if (!row.check_out_time || row.check_out_time.trim() === '') staffCurrentlyWorking++;
           }
 
-          // On leave today (approved leaves)
+          // On leave today (Teaching Faculty, HOD, Principal, VP approved leaves)
           const onLeaveRows = db.prepare(`
             SELECT lr.*, u.full_name as staff_name, u.username, u.role, u.phone, u.designation, d.name as department_name
             FROM leave_requests lr
             JOIN users u ON lr.staff_id = u.id
             LEFT JOIN departments d ON u.department_id = d.id
             WHERE lr.status = 'approved' AND ? BETWEEN lr.from_date AND lr.to_date
+              AND u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal')
           `).all(today);
           const onLeave = onLeaveRows.length;
 
@@ -2245,6 +2266,51 @@ const server = http.createServer(async (req, res) => {
           const onLeaveIds = new Set(onLeaveRows.map(l => l.staff_id));
           const notCheckedIn = rawStaffCheckIns.filter(c => !c.check_in_time && !onLeaveIds.has(c.id)).length;
           const absentToday = notCheckedIn;
+
+          // Separate Support Staff (Office Staff, Lab Staff, Watchman) daily attendance & leave tracking
+          const supportOnLeaveRows = db.prepare(`
+            SELECT lr.*, u.full_name as staff_name, u.username, u.role, u.phone, u.designation, d.name as department_name
+            FROM leave_requests lr
+            JOIN users u ON lr.staff_id = u.id
+            LEFT JOIN departments d ON u.department_id = d.id
+            WHERE lr.status = 'approved' AND ? BETWEEN lr.from_date AND lr.to_date
+              AND u.role IN ('office_staff', 'lab_staff', 'watchman')
+          `).all(today);
+          const supportOnLeaveIds = new Set(supportOnLeaveRows.map(l => l.staff_id));
+
+          const rawSupportCheckIns = db.prepare(`
+            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, d.name as department_name,
+                   sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
+                   sa.check_in_gps_verified, sa.check_in_face_verified
+            FROM users u
+            LEFT JOIN departments d ON u.department_id = d.id
+            LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
+            WHERE u.role IN ('office_staff', 'lab_staff', 'watchman') AND u.is_active = 1
+            ORDER BY CASE u.role WHEN 'office_staff' THEN 1 WHEN 'lab_staff' THEN 2 WHEN 'watchman' THEN 3 ELSE 4 END,
+                     sa.check_in_time DESC NULLS LAST, u.full_name ASC
+          `).all(today);
+
+          const supportStaffCheckIns = rawSupportCheckIns.map(c => ({
+            ...c,
+            on_leave_today: supportOnLeaveIds.has(c.id),
+            late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time) : 0,
+            check_in_time_12hr: c.check_in_time ? formatTime12Hr(c.check_in_time) : null
+          }));
+
+          const supportPresentToday = supportStaffCheckIns.filter(c => Boolean(c.check_in_time)).length;
+          const supportLateArrivals = supportStaffCheckIns.filter(c => c.status === 'late' && Boolean(c.check_in_time)).length;
+          const supportWorkingNow = supportStaffCheckIns.filter(c => Boolean(c.check_in_time) && (!c.check_out_time || c.check_out_time.trim() === '')).length;
+          const supportOnLeave = supportOnLeaveRows.length;
+          const supportNotCheckedIn = supportStaffCheckIns.filter(c => !c.check_in_time && !supportOnLeaveIds.has(c.id)).length;
+          const supportStats = {
+            total: supportStaffCheckIns.length,
+            presentToday: supportPresentToday,
+            absentToday: supportNotCheckedIn,
+            lateArrivals: supportLateArrivals,
+            onLeave: supportOnLeave,
+            notCheckedIn: supportNotCheckedIn,
+            currentlyWorking: supportWorkingNow
+          };
 
           // Today's Duty Period logs submitted by all staff
           const todayDutyLogs = db.prepare(`
@@ -2274,7 +2340,8 @@ const server = http.createServer(async (req, res) => {
           // Recent Activities Timeline
           const recentActivities = [];
 
-          for (const c of staffCheckIns.slice(0, 10)) {
+          for (const c of [...staffCheckIns, ...supportStaffCheckIns].slice(0, 14)) {
+            const roleLabel = (c.role || 'staff').replace(/_/g, ' ').toUpperCase();
             if (c.check_in_time) {
               const tDisp = c.check_in_time_12hr || formatTime12Hr(c.check_in_time);
               const lateNote = c.status === 'late' && c.late_minutes > 0 ? ` • +${c.late_minutes} mins late` : '';
@@ -2282,8 +2349,8 @@ const server = http.createServer(async (req, res) => {
                 type: 'checkin',
                 icon: c.status === 'late' ? '⏰' : '⏱️',
                 user_name: c.full_name,
-                title: `${c.full_name} (${(c.role || 'staff').toUpperCase()}) Checked In`,
-                description: `${c.department_name || 'KCAS'} • Time: ${tDisp} (${(c.status || 'on_time').replace('_', '-').toUpperCase()}${lateNote}) • GPS & Face Verified`,
+                title: `${c.full_name} (${roleLabel}) Checked In`,
+                description: `${c.department_name || 'KCAS Campus'} • Time: ${tDisp} (${(c.status || 'on_time').replace('_', '-').toUpperCase()}${lateNote}) • GPS & Face Verified`,
                 timestamp: `${today} ${c.check_in_time}`,
                 time: `${today} ${c.check_in_time}`
               });
@@ -2313,7 +2380,7 @@ const server = http.createServer(async (req, res) => {
             });
           }
 
-          for (const l of onLeaveRows.slice(0, 5)) {
+          for (const l of [...onLeaveRows, ...supportOnLeaveRows].slice(0, 6)) {
             recentActivities.push({
               type: 'leave',
               icon: '🏖️',
@@ -2367,6 +2434,9 @@ const server = http.createServer(async (req, res) => {
             },
             staffCheckIns,
             staff_attendance_today: staffCheckIns,
+            supportStats,
+            supportStaffCheckIns,
+            supportOnLeaveList: supportOnLeaveRows,
             lateCheckIns,
             onLeaveList: onLeaveRows,
             todayDutyLogs,
@@ -2443,7 +2513,7 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 400, 'Username, password, role, and full name are required');
           }
 
-          if (!['assistant_professor', 'staff', 'hod', 'principal', 'vice_principal'].includes(role)) {
+          if (![...DAILY_CHECKIN_ROLES].includes(role)) {
             return sendError(res, 400, role === 'admin'
               ? 'Extra admin creation is disabled. Only one official administrator account is allowed.'
               : 'Invalid role selected.');
@@ -2476,7 +2546,10 @@ const server = http.createServer(async (req, res) => {
             vice_principal: 'Vice Principal',
             hod: 'Head of Department (HOD)',
             assistant_professor: 'Assistant Professor',
-            staff: 'Assistant Professor'
+            staff: 'Assistant Professor',
+            office_staff: 'Office Staff',
+            lab_staff: 'Lab Staff',
+            watchman: 'Watchman'
           };
 
           const pwdData = hashPassword(password);
@@ -2502,7 +2575,7 @@ const server = http.createServer(async (req, res) => {
           );
 
           const newUserId = Number(resInsert.lastInsertRowid);
-          if (TEACHING_ROLES.includes(role)) {
+          if (DAILY_CHECKIN_ROLES.includes(role)) {
             getOrCreateMonthlyLeaveBalance(newUserId);
           }
 
@@ -2538,7 +2611,7 @@ const server = http.createServer(async (req, res) => {
               if (user.role === 'admin' || user.username.toUpperCase() === 'KRISHNACOLLEGEADMIN') {
                 return sendError(res, 400, 'Primary administrator role cannot be changed');
               }
-              if (!['assistant_professor', 'staff', 'hod', 'principal', 'vice_principal'].includes(normRole)) {
+              if (!DAILY_CHECKIN_ROLES.includes(normRole)) {
                 return sendError(res, 400, 'Invalid account role selected');
               }
               nextRole = normRole;
@@ -2626,7 +2699,7 @@ const server = http.createServer(async (req, res) => {
 
           db.prepare(updateQuery).run(...params);
 
-          if (TEACHING_ROLES.includes(nextRole)) {
+          if (DAILY_CHECKIN_ROLES.includes(nextRole)) {
             getOrCreateMonthlyLeaveBalance(targetUserId);
           }
 
@@ -2717,6 +2790,11 @@ const server = http.createServer(async (req, res) => {
               continue;
             }
 
+            if (![...DAILY_CHECKIN_ROLES, 'student'].includes(role)) {
+              errors.push(`Row ${i + 1} (${username}): Unsupported role '${role}'`);
+              continue;
+            }
+
             // Check duplicate
             const exist = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username);
             if (exist) {
@@ -2738,9 +2816,21 @@ const server = http.createServer(async (req, res) => {
               if (cMatch) classId = cMatch.id;
             }
 
+            const csvDefaultDesigMap = {
+              principal: 'Principal',
+              vice_principal: 'Vice Principal',
+              hod: 'Head of Department (HOD)',
+              assistant_professor: 'Assistant Professor',
+              staff: 'Assistant Professor',
+              office_staff: 'Office Staff',
+              lab_staff: 'Lab Staff',
+              watchman: 'Watchman',
+              student: 'Student'
+            };
+
             try {
               const authUser = hashPassword(password);
-              insertStmt.run(
+              const csvIns = insertStmt.run(
                 username,
                 authUser.hash,
                 authUser.salt,
@@ -2751,8 +2841,12 @@ const server = http.createServer(async (req, res) => {
                 deptId,
                 classId,
                 row.register_number || row.reg_no || (role === 'student' ? username.toUpperCase() : null),
-                row.designation || (role === 'student' ? 'Student' : 'Staff')
+                row.designation || csvDefaultDesigMap[role] || 'Staff'
               );
+              const importedUserId = Number(csvIns.lastInsertRowid);
+              if (DAILY_CHECKIN_ROLES.includes(role) && importedUserId) {
+                getOrCreateMonthlyLeaveBalance(importedUserId);
+              }
               imported++;
             } catch (err) {
               errors.push(`Row ${i + 1} (${username}): ${err.message}`);
@@ -3205,7 +3299,7 @@ const server = http.createServer(async (req, res) => {
                      'No' as "Face Verified"
               FROM users u
               LEFT JOIN departments d ON u.department_id = d.id
-              WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal') AND u.is_active = 1
+              WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal', 'office_staff', 'lab_staff', 'watchman') AND u.is_active = 1
               ORDER BY u.full_name ASC
             `).all();
           }

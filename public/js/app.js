@@ -117,7 +117,10 @@ const App = {
       vice_principal: 'VICE PRINCIPAL',
       hod: 'HOD',
       assistant_professor: 'ASSISTANT PROFESSOR',
-      staff: 'ASSISTANT PROFESSOR'
+      staff: 'ASSISTANT PROFESSOR',
+      office_staff: 'OFFICE STAFF',
+      lab_staff: 'LAB STAFF',
+      watchman: 'WATCHMAN'
     };
     return map[role] || (role || 'FACULTY').replace(/_/g, ' ').toUpperCase();
   },
@@ -125,6 +128,9 @@ const App = {
   getRoleTagColor(role) {
     if (role === 'hod' || role === 'principal') return '#B91C1C';
     if (role === 'vice_principal') return '#991B1B';
+    if (role === 'office_staff') return '#1D4ED8';
+    if (role === 'lab_staff') return '#047857';
+    if (role === 'watchman') return '#B45309';
     return '#475569';
   },
 
@@ -134,6 +140,14 @@ const App = {
 
   isFacultyRole(role = this.currentUser?.role) {
     return role === 'staff' || role === 'assistant_professor';
+  },
+
+  isNonTeachingRole(role = this.currentUser?.role) {
+    return role === 'office_staff' || role === 'lab_staff' || role === 'watchman';
+  },
+
+  isStaffPortalRole(role = this.currentUser?.role) {
+    return this.isFacultyRole(role) || this.isNonTeachingRole(role);
   },
 
   getRoleUiPrefix(role = this.currentUser?.role) {
@@ -493,7 +507,7 @@ const App = {
     this.hideAllViews();
     this.renderNavigation(role);
 
-    if (this.isFacultyRole(role)) {
+    if (this.isStaffPortalRole(role)) {
       const staffView = document.getElementById('staffDashboardView');
       if (staffView) staffView.style.display = 'block';
       this.loadStaffDashboard();
@@ -528,34 +542,57 @@ const App = {
     if (desktopWrapper) desktopWrapper.style.display = 'block';
     if (mobileNav) mobileNav.style.display = 'flex';
 
-    if (this.isFacultyRole(role)) {
+    if (this.isStaffPortalRole(role)) {
+      const isSupportStaff = this.isNonTeachingRole(role);
       if (desktopTabs) {
-        desktopTabs.innerHTML = `
-          <button class="tab-btn active" data-nav="duty" onclick="App.switchStaffTab('duty')">📋 Class Period Duty</button>
-          <button class="tab-btn" data-nav="checkin" onclick="App.switchStaffTab('checkin')">📸 Check In / Out</button>
-          <button class="tab-btn" data-nav="calendar" onclick="App.switchStaffTab('calendar')">📅 Attendance Calendar</button>
-          <button class="tab-btn" data-nav="leaves" onclick="App.openApplyLeaveModal()">🏖️ Apply Leave</button>
-          <button class="tab-btn" data-nav="more" onclick="App.openMoreSettings()">⚙️ More & Settings</button>
-        `;
+        desktopTabs.innerHTML = isSupportStaff
+          ? `
+            <button class="tab-btn active" data-nav="checkin" onclick="App.switchStaffTab('checkin')">📸 Check In / Out</button>
+            <button class="tab-btn" data-nav="calendar" onclick="App.switchStaffTab('calendar')">📅 Attendance Calendar</button>
+            <button class="tab-btn" data-nav="leaves" onclick="App.openApplyLeaveModal()">🏖️ Apply Leave</button>
+            <button class="tab-btn" data-nav="more" onclick="App.openMoreSettings()">⚙️ More & Settings</button>
+          `
+          : `
+            <button class="tab-btn active" data-nav="duty" onclick="App.switchStaffTab('duty')">📋 Class Period Duty</button>
+            <button class="tab-btn" data-nav="checkin" onclick="App.switchStaffTab('checkin')">📸 Check In / Out</button>
+            <button class="tab-btn" data-nav="calendar" onclick="App.switchStaffTab('calendar')">📅 Attendance Calendar</button>
+            <button class="tab-btn" data-nav="leaves" onclick="App.openApplyLeaveModal()">🏖️ Apply Leave</button>
+            <button class="tab-btn" data-nav="more" onclick="App.openMoreSettings()">⚙️ More & Settings</button>
+          `;
       }
       if (mobileNav) {
-        mobileNav.innerHTML = `
-          <button class="mobile-nav-item active" data-nav="duty" onclick="App.switchStaffTab('duty')">
-            <span class="icon">📋</span><span>Duty</span>
-          </button>
-          <button class="mobile-nav-item" data-nav="checkin" onclick="App.switchStaffTab('checkin')">
-            <span class="icon">📸</span><span>Check In</span>
-          </button>
-          <button class="mobile-nav-item" data-nav="calendar" onclick="App.switchStaffTab('calendar')">
-            <span class="icon">📅</span><span>Calendar</span>
-          </button>
-          <button class="mobile-nav-item" data-nav="leaves" onclick="App.openApplyLeaveModal()">
-            <span class="icon">🏖️</span><span>Leaves</span>
-          </button>
-          <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
-            <span class="icon">⚙️</span><span>More</span>
-          </button>
-        `;
+        mobileNav.innerHTML = isSupportStaff
+          ? `
+            <button class="mobile-nav-item active" data-nav="checkin" onclick="App.switchStaffTab('checkin')">
+              <span class="icon">📸</span><span>Check In</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="calendar" onclick="App.switchStaffTab('calendar')">
+              <span class="icon">📅</span><span>Calendar</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="leaves" onclick="App.openApplyLeaveModal()">
+              <span class="icon">🏖️</span><span>Leaves</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
+              <span class="icon">⚙️</span><span>More</span>
+            </button>
+          `
+          : `
+            <button class="mobile-nav-item active" data-nav="duty" onclick="App.switchStaffTab('duty')">
+              <span class="icon">📋</span><span>Duty</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="checkin" onclick="App.switchStaffTab('checkin')">
+              <span class="icon">📸</span><span>Check In</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="calendar" onclick="App.switchStaffTab('calendar')">
+              <span class="icon">📅</span><span>Calendar</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="leaves" onclick="App.openApplyLeaveModal()">
+              <span class="icon">🏖️</span><span>Leaves</span>
+            </button>
+            <button class="mobile-nav-item" data-nav="more" onclick="App.openMoreSettings()">
+              <span class="icon">⚙️</span><span>More</span>
+            </button>
+          `;
       }
     } else if (role === 'hod') {
       if (desktopTabs) {
@@ -674,8 +711,8 @@ const App = {
       const roleTag = document.getElementById('staffProfileRoleTag');
 
       if (nameEl) nameEl.textContent = `Welcome, ${user.full_name || user.username}`;
-      if (desigEl) desigEl.textContent = user.designation || 'Assistant Professor';
-      if (deptEl) deptEl.textContent = `${user.department_name || 'Department'} • KCAS Karur`;
+      if (desigEl) desigEl.textContent = user.designation || this.formatRoleLabel(user.role);
+      if (deptEl) deptEl.textContent = `${user.department_name || (this.isNonTeachingRole(user.role) ? 'Campus Support' : 'Department')} • KCAS Karur`;
       if (photoEl && (user.profile_photo || user.photo_url)) {
         photoEl.src = user.profile_photo || user.photo_url;
       }
@@ -690,13 +727,17 @@ const App = {
       const activeLeave = data.active_leave || data.activeLeaveToday;
       this.renderLeaveBalancesCard('staff', lb, activeLeave);
 
-      // Populate Department & Class dropdowns directly from response (zero extra API call!)
+      // Hide Teaching Class Period Duty & Blackboard Proof section for non-teaching roles
+      const isNonTeaching = Boolean(data.isNonTeaching) || this.isNonTeachingRole(user.role);
+      const dutySection = document.getElementById('staffClassDutySection');
+      if (dutySection) dutySection.style.display = isNonTeaching ? 'none' : 'block';
+
       this.departmentsCache = data.departments || [];
       this.classesCache = data.classes || [];
-      this.populatePeriodDropdowns();
-
-      // Render Today's Logged Periods immediately
-      this.renderMyPeriodLogs('staffMyLogsTableBody', data.myTodayLogs || []);
+      if (!isNonTeaching) {
+        this.populatePeriodDropdowns();
+        this.renderMyPeriodLogs('staffMyLogsTableBody', data.myTodayLogs || []);
+      }
 
       // Render Recent History immediately
       this.renderAttendanceHistory('staffHistoryTableBody', data.recent_history || data.recentHistory || []);
@@ -876,6 +917,7 @@ const App = {
       const calEl = document.querySelector('#staffDashboardView .calendar-container');
       if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (tab === 'duty') {
+      if (this.isNonTeachingRole()) return;
       const formEl = document.getElementById('periodLogForm');
       if (formEl) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (tab === 'checkin') {
@@ -1435,7 +1477,7 @@ const App = {
 
   async reloadCurrentRoleDashboard() {
     if (!this.currentUser) return;
-    if (this.isFacultyRole(this.currentUser.role)) {
+    if (this.isStaffPortalRole(this.currentUser.role)) {
       await this.loadStaffDashboard();
     } else if (this.currentUser.role === 'hod') {
       await this.loadHodDashboard();
@@ -1846,10 +1888,13 @@ const App = {
       setMetric('adminMetricWorkingNow', st.staffCurrentlyWorking ?? st.currently_working ?? 0);
 
       this.adminCheckInsCache = data.staffCheckIns || data.staff_attendance_today || [];
+      this.adminSupportCheckInsCache = data.supportStaffCheckIns || [];
+      this.adminSupportStats = data.supportStats || {};
       this.adminLateCheckInsCache = data.lateCheckIns || [];
       this.adminOnLeaveListCache = data.onLeaveList || [];
       this.renderLateCheckInsList('adminLateCheckInsList', this.adminLateCheckInsCache, 'No late check-ins today! All checked-in faculty arrived within 09:50 AM – 10:10 AM.');
       this.renderAdminTodayStaff(this.adminCheckInsCache);
+      this.renderAdminSupportStaff(this.adminSupportCheckInsCache, this.adminSupportStats);
       this.renderAdminRecentActivities(data.recentActivities || data.recent_activities || []);
 
       // Users & Academic Caches populated cleanly in 1 roundtrip
@@ -2164,6 +2209,40 @@ const App = {
     }).join('');
   },
 
+  buildDailyCheckInRowHtml(l, emptyUnitLabel = '-') {
+    const onLeaveToday = Boolean(l.on_leave_today) && !l.check_in_time;
+    const st = onLeaveToday ? 'on_leave' : (l.status || (l.check_in_time ? 'present' : 'not_checked_in'));
+    const isLate = st === 'late';
+    const badgeCls = onLeaveToday
+      ? 'status-leave'
+      : (!l.check_in_time ? 'status-pending' : (isLate ? 'status-late' : 'status-present'));
+    const checkInDisp = l.check_in_time ? this.formatTime(l.check_in_time) : '-';
+    const lateMins = l.late_minutes ?? (isLate ? this.getLateMinutes(l.check_in_time) : 0);
+    const lateDur = this.formatLateDuration(lateMins);
+    const statusText = onLeaveToday
+      ? 'ON LEAVE'
+      : (isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace(/_/g, ' ').toUpperCase()));
+    return `
+      <tr>
+        <td>
+          <strong>${this.escapeHtml(l.full_name)}</strong><br>
+          <span style="font-size:11px; color:#64748B;">Staff ID: ${this.escapeHtml(l.username || '-')}</span>
+        </td>
+        <td><span class="role-tag" style="background:${this.getRoleTagColor(l.role)};">${this.escapeHtml(this.formatRoleLabel(l.role))}</span></td>
+        <td>${this.escapeHtml(l.department_name || emptyUnitLabel)}</td>
+        <td style="font-weight:700; color:${isLate ? '#D97706' : '#0F172A'};">
+          ${checkInDisp}
+          ${isLate && lateDur ? `<div style="font-size:10px; color:#B45309;">${lateDur}</div>` : ''}
+        </td>
+        <td>${l.check_out_time ? this.formatTime(l.check_out_time) : '-'}</td>
+        <td style="font-size:11px; color:${l.check_in_gps_verified ? '#059669' : '#64748B'};">
+          ${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}
+        </td>
+        <td><span class="status-badge ${badgeCls}">${statusText}</span></td>
+      </tr>
+    `;
+  },
+
   renderAdminTodayStaff(logs) {
     const tbody = document.getElementById('adminStaffCheckInBody');
     if (!tbody) return;
@@ -2173,33 +2252,28 @@ const App = {
       return;
     }
 
-    tbody.innerHTML = logs.map(l => {
-      const st = l.status || (l.check_in_time ? 'present' : 'not_checked_in');
-      const isLate = st === 'late';
-      const badgeCls = !l.check_in_time ? 'status-pending' : (isLate ? 'status-late' : 'status-present');
-      const checkInDisp = l.check_in_time ? this.formatTime(l.check_in_time) : '-';
-      const lateMins = l.late_minutes ?? (isLate ? this.getLateMinutes(l.check_in_time) : 0);
-      const lateDur = this.formatLateDuration(lateMins);
-      return `
-        <tr>
-          <td>
-            <strong>${this.escapeHtml(l.full_name)}</strong><br>
-            <span style="font-size:11px; color:#64748B;">Staff ID: ${this.escapeHtml(l.username || '-')}</span>
-          </td>
-          <td><span class="role-tag" style="background:${this.getRoleTagColor(l.role)};">${this.escapeHtml(this.formatRoleLabel(l.role))}</span></td>
-          <td>${this.escapeHtml(l.department_name || '-')}</td>
-          <td style="font-weight:700; color:${isLate ? '#D97706' : '#0F172A'};">
-            ${checkInDisp}
-            ${isLate && lateDur ? `<div style="font-size:10px; color:#B45309;">${lateDur}</div>` : ''}
-          </td>
-          <td>${l.check_out_time ? this.formatTime(l.check_out_time) : '-'}</td>
-          <td style="font-size:11px; color:${l.check_in_gps_verified ? '#059669' : '#64748B'};">
-            ${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}
-          </td>
-          <td><span class="status-badge ${badgeCls}">${isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace(/_/g, ' ').toUpperCase())}</span></td>
-        </tr>
-      `;
-    }).join('');
+    tbody.innerHTML = logs.map(l => this.buildDailyCheckInRowHtml(l, '-')).join('');
+  },
+
+  renderAdminSupportStaff(logs, stats = {}) {
+    const tbody = document.getElementById('adminSupportCheckInBody');
+    const summaryEl = document.getElementById('adminSupportSummaryText');
+    if (summaryEl) {
+      const list = logs || [];
+      const total = stats.total ?? list.length;
+      const present = stats.presentToday ?? list.filter(c => Boolean(c.check_in_time)).length;
+      const working = stats.currentlyWorking ?? list.filter(c => Boolean(c.check_in_time) && (!c.check_out_time || !String(c.check_out_time).trim())).length;
+      const onLeave = stats.onLeave ?? list.filter(c => Boolean(c.on_leave_today)).length;
+      summaryEl.textContent = `Total: ${total} • Present: ${present} • Working: ${working} • Leave: ${onLeave}`;
+    }
+    if (!tbody) return;
+
+    if (!logs || logs.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748B;">No Office Staff, Lab Staff, or Watchman accounts registered yet.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = logs.map(l => this.buildDailyCheckInRowHtml(l, 'Campus Support')).join('');
   },
 
   renderAdminRecentActivities(activities) {
@@ -2269,7 +2343,7 @@ const App = {
         <td><strong>${this.escapeHtml(u.username)}</strong></td>
         <td><strong>${this.escapeHtml(u.full_name)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(u.designation || this.formatRoleLabel(u.role))}</span></td>
         <td><span class="role-tag" style="background:${this.getRoleTagColor(u.role)};">${this.escapeHtml(this.formatRoleLabel(u.role))}</span></td>
-        <td>${this.escapeHtml(u.department_name || ((u.role === 'principal' || u.role === 'vice_principal') ? 'Administration' : '-'))}</td>
+        <td>${this.escapeHtml(u.department_name || ((u.role === 'principal' || u.role === 'vice_principal') ? 'Administration' : (this.isNonTeachingRole(u.role) ? 'Campus Support' : '-')))}</td>
         <td style="font-size:12px;">${this.escapeHtml(u.phone || '-')}</td>
         <td><span class="status-badge ${u.is_active === 0 ? 'status-absent' : 'status-present'}">${u.is_active === 0 ? 'INACTIVE' : 'ACTIVE'}</span></td>
         ${isAdminOnly ? `
@@ -2447,10 +2521,13 @@ const App = {
       if (role === 'principal') desigSelect.value = 'Principal';
       else if (role === 'vice_principal') desigSelect.value = 'Vice Principal';
       else if (role === 'hod') desigSelect.value = 'Head of Department (HOD)';
+      else if (role === 'office_staff') desigSelect.value = 'Office Staff';
+      else if (role === 'lab_staff') desigSelect.value = 'Lab Staff';
+      else if (role === 'watchman') desigSelect.value = 'Watchman';
       else desigSelect.value = 'Assistant Professor';
     }
     if (deptSelect) {
-      if (role === 'principal' || role === 'vice_principal') {
+      if (role === 'principal' || role === 'vice_principal' || this.isNonTeachingRole(role)) {
         deptSelect.value = '';
       } else if (!deptSelect.value && deptSelect.options.length > 1) {
         deptSelect.selectedIndex = 1;
@@ -2886,7 +2963,10 @@ const App = {
       vice_principal: 'Vice Principal',
       hod: 'Head of Department (HOD)',
       assistant_professor: 'Assistant Professor',
-      staff: 'Assistant Professor'
+      staff: 'Assistant Professor',
+      office_staff: 'Office Staff',
+      lab_staff: 'Lab Staff',
+      watchman: 'Watchman'
     };
     const roleText = roleLabels[u.role] || this.formatRoleLabel(u.role);
 
@@ -3092,7 +3172,7 @@ const App = {
       this.renderProfileModalDetails(this.currentUser);
       this.toggleProfileEdit(false);
 
-      if (this.isFacultyRole(this.currentUser?.role)) {
+      if (this.isStaffPortalRole(this.currentUser?.role)) {
         await this.loadStaffDashboard();
       } else if (this.currentUser?.role === 'hod') {
         await this.loadHodDashboard();
