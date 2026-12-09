@@ -79,6 +79,13 @@ const API = {
     return res;
   },
 
+  async requestForgotPassword(username, phone, note) {
+    return this.request('/api/auth/forgot-password-request', {
+      method: 'POST',
+      body: JSON.stringify({ username, phone, note })
+    });
+  },
+
   async getMe() {
     return this.request('/api/auth/me');
   },
@@ -502,6 +509,148 @@ const API = {
       method: 'POST',
       body: JSON.stringify({})
     });
+  },
+
+  async getBusStops(busId) {
+    return this.request(`/api/admin/bus-gps/stops${busId ? '?bus_id=' + encodeURIComponent(busId) : ''}`);
+  },
+
+  async createBusStop(data) {
+    return this.request('/api/admin/bus-gps/stops', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteBusStop(stopId) {
+    return this.request(`/api/admin/bus-gps/stops/${stopId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Holidays & Shifts
+  async getHolidays() {
+    return this.request('/api/holidays');
+  },
+
+  async createHoliday(data) {
+    return this.request('/api/admin/holidays', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteHoliday(holidayId) {
+    return this.request(`/api/admin/holidays/${holidayId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async getShifts() {
+    return this.request('/api/admin/shifts');
+  },
+
+  async createShift(data) {
+    return this.request('/api/admin/shifts', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async updateShift(shiftId, data) {
+    return this.request(`/api/admin/shifts/${shiftId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteShift(shiftId) {
+    return this.request(`/api/admin/shifts/${shiftId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Miss-Punch Corrections & Photo Proof
+  async submitMissPunchRequest(data) {
+    return this.request('/api/staff/miss-punch', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async getMyMissPunchRequests() {
+    return this.request('/api/staff/miss-punch');
+  },
+
+  async getAdminMissPunchRequests(status) {
+    return this.request(`/api/admin/miss-punch${status ? '?status=' + encodeURIComponent(status) : ''}`);
+  },
+
+  async reviewMissPunchRequest(requestId, action, remarks = '') {
+    return this.request('/api/admin/miss-punch/review', {
+      method: 'POST',
+      body: JSON.stringify({ requestId, action, remarks })
+    });
+  },
+
+  async getAttendanceProof(staffId, date) {
+    return this.request(`/api/attendance/proof/${staffId}${date ? '?date=' + encodeURIComponent(date) : ''}`);
+  },
+
+  // Admin Password Reset Requests Queue
+  async getPasswordRequests() {
+    return this.request('/api/admin/password-requests');
+  },
+
+  async resolvePasswordRequest(requestId, action, newPassword = '') {
+    return this.request('/api/admin/password-requests/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ requestId, action, newPassword })
+    });
+  },
+
+  // Watchman Gate Visitor & Vehicle Log
+  async getGateVisitors(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/api/gate/visitors${query ? '?' + query : ''}`);
+  },
+
+  async createGateVisitor(data) {
+    return this.request('/api/gate/visitors', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async checkoutGateVisitor(visitorId) {
+    return this.request(`/api/gate/visitors/${visitorId}/checkout`, {
+      method: 'PUT',
+      body: JSON.stringify({})
+    });
+  },
+
+  // Substitute / Proxy Period Allocation
+  async getSubstitutions(date) {
+    return this.request(`/api/substitutions${date ? '?date=' + encodeURIComponent(date) : ''}`);
+  },
+
+  async createSubstitution(data) {
+    return this.request('/api/substitutions', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteSubstitution(subId) {
+    return this.request(`/api/substitutions/${subId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Enhanced Reports Preview
+  async getReportPreview(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/api/admin/reports/preview${query ? '?' + query : ''}`);
   }
 };
 

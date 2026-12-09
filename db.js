@@ -338,6 +338,105 @@ function runMigrations() {
         last_heart_time INTEGER,
         created_at TEXT DEFAULT (datetime('now', 'localtime'))
       );
+
+      CREATE TABLE IF NOT EXISTS shifts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        code TEXT UNIQUE NOT NULL,
+        start_time TEXT NOT NULL,
+        cutoff_time TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        is_night_shift INTEGER DEFAULT 0,
+        is_default INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now', 'localtime'))
+      );
+
+      CREATE TABLE IF NOT EXISTS staff_attendance_corrections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        staff_id INTEGER NOT NULL,
+        attendance_date TEXT NOT NULL,
+        request_type TEXT NOT NULL CHECK(request_type IN ('missed_check_in', 'missed_check_out', 'both', 'gps_issue')),
+        requested_check_in TEXT,
+        requested_check_out TEXT,
+        reason TEXT NOT NULL,
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+        reviewed_by INTEGER,
+        reviewed_by_name TEXT,
+        reviewed_at TEXT,
+        admin_remarks TEXT,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (staff_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS password_reset_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        username TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        phone TEXT,
+        note TEXT,
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'resolved', 'dismissed')),
+        resolved_by INTEGER,
+        resolved_by_name TEXT,
+        resolved_at TEXT,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS gate_visitor_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        watchman_id INTEGER NOT NULL,
+        watchman_name TEXT NOT NULL,
+        visitor_name TEXT NOT NULL,
+        visitor_phone TEXT,
+        vehicle_number TEXT,
+        purpose TEXT NOT NULL,
+        person_to_meet TEXT,
+        visitor_photo TEXT,
+        check_in_time TEXT NOT NULL,
+        check_out_time TEXT,
+        date TEXT NOT NULL,
+        status TEXT DEFAULT 'inside' CHECK(status IN ('inside', 'exited')),
+        notes TEXT,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (watchman_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS period_substitutions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        leave_request_id INTEGER,
+        date TEXT NOT NULL,
+        department_id INTEGER,
+        class_id INTEGER,
+        period_number INTEGER NOT NULL DEFAULT 1,
+        subject_name TEXT NOT NULL,
+        original_staff_id INTEGER NOT NULL,
+        substitute_staff_id INTEGER NOT NULL,
+        assigned_by INTEGER,
+        assigned_by_name TEXT,
+        notes TEXT,
+        status TEXT DEFAULT 'assigned' CHECK(status IN ('assigned', 'completed')),
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (leave_request_id) REFERENCES leave_requests(id) ON DELETE SET NULL,
+        FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
+        FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL,
+        FOREIGN KEY (original_staff_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (substitute_staff_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS bus_stops (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bus_id INTEGER NOT NULL,
+        stop_name TEXT NOT NULL,
+        stop_order INTEGER DEFAULT 1,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        expected_time TEXT,
+        radius_meters INTEGER DEFAULT 250,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (bus_id) REFERENCES college_buses(id) ON DELETE CASCADE
+      );
     `);
 
     // 2. Ensure all user columns exist first
@@ -406,12 +505,25 @@ function runMigrations() {
       }
     }
 
-    // 4. Double check all required columns exist in users
+    // 4. Double check all required columns exist in users & holidays + seed default shifts
     try {
       const finalUserCols = db.prepare("PRAGMA table_info(users)").all().map(c => c.name);
       if (!finalUserCols.includes('parent_phone')) db.exec("ALTER TABLE users ADD COLUMN parent_phone TEXT;");
       if (!finalUserCols.includes('address')) db.exec("ALTER TABLE users ADD COLUMN address TEXT;");
       if (!finalUserCols.includes('photo_url')) db.exec("ALTER TABLE users ADD COLUMN photo_url TEXT;");
+      if (!finalUserCols.includes('shift_id')) db.exec("ALTER TABLE users ADD COLUMN shift_id INTEGER;");
+
+      const holidayCols = db.prepare("PRAGMA table_info(holidays)").all().map(c => c.name);
+      if (!holidayCols.includes('holiday_type')) db.exec("ALTER TABLE holidays ADD COLUMN holiday_type TEXT DEFAULT 'holiday';");
+
+      const shiftSeed = db.prepare(`
+        INSERT OR IGNORE INTO shifts (name, code, start_time, cutoff_time, end_time, is_night_shift, is_default)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      shiftSeed.run('General College Shift', 'GENERAL', '09:50', '10:10', '15:00', 0, 1);
+      shiftSeed.run('Morning Security / Lab Shift', 'MORNING', '06:00', '06:15', '14:00', 0, 0);
+      shiftSeed.run('Afternoon / Evening Shift', 'EVENING', '14:00', '14:15', '22:00', 0, 0);
+      shiftSeed.run('Night Watchman Shift', 'NIGHT', '22:00', '22:15', '06:00', 1, 0);
     } catch (e) {}
 
     // 4. Staff attendance column migrations
@@ -457,8 +569,10 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.2.16', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.3.0', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('lop_late_rule', 'track_only', 'Monthly LOP rule for late check-ins (track_only or 3_lates_half_day)')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('bus_speed_limit_kmh', '60', 'Protrack Bus GPS overspeed alert threshold in km/h')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('student_qr_enabled', '0', 'Admin control: Student QR attendance toggle (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('protrack_api_base', 'https://api.protrack365.com', 'Protrack Open API server URL for college bus GPS monitoring')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('protrack_account', '', 'Protrack Open API account username')").run();
@@ -479,6 +593,10 @@ function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_sessions_dept_date ON attendance_sessions(department_id, date);
       CREATE INDEX IF NOT EXISTS idx_leaves_staff_status ON leave_requests(staff_id, status);
       CREATE INDEX IF NOT EXISTS idx_notif_user_read ON notifications(user_id, is_read);
+      CREATE INDEX IF NOT EXISTS idx_holidays_date ON holidays(date);
+      CREATE INDEX IF NOT EXISTS idx_gate_visitors_date ON gate_visitor_logs(date, status);
+      CREATE INDEX IF NOT EXISTS idx_substitutions_date ON period_substitutions(date, department_id);
+      CREATE INDEX IF NOT EXISTS idx_bus_stops_bus ON bus_stops(bus_id, stop_order);
     `);
   } catch (err) {
     console.error('Migration error:', err);

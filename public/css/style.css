@@ -1663,3 +1663,76 @@ a:hover {
   }
 }
 
+/* Role Filter Chips & Proof Comparison Grid */
+.role-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.role-filter-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.role-filter-chip.active {
+  background: #B91C1C;
+  border-color: #B91C1C;
+  color: #FFFFFF;
+}
+
+.proof-photos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.proof-photo-box {
+  background: #FAF9F9;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 10px;
+  text-align: center;
+}
+
+.proof-photo-box img {
+  width: 100%;
+  max-height: 170px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1.5px solid #FECDD3;
+  background: #FFFFFF;
+}
+
+.badge-overspeed {
+  background: #FEE2E2;
+  color: #DC2626;
+  border: 1px solid #FCA5A5;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+@media print {
+  .app-header, .tabs-nav, .mobile-nav, .btn, button, .oversight-mobile-tabs-card, .toast-container, .modal-overlay {
+    display: none !important;
+  }
+  .card {
+    box-shadow: none !important;
+    border: 1px solid #CBD5E1 !important;
+  }
+  body {
+    background: #FFFFFF !important;
+    padding-bottom: 0 !important;
+  }
+}
+

@@ -374,7 +374,45 @@ const App = {
 
   showPasswordResetHint(e) {
     if (e && e.preventDefault) e.preventDefault();
-    alert('Password Reset Notice:\n\nFor security reasons, password resets must be authorized by the KCAS Master Admin or IT Cell.\n\nPlease contact:\n- Support Phone: +91 9360158749\n- Email: info@karurkrishnacollege.ac.in / kcasprogram@gmail.com');
+    this.openForgotPasswordModal(e);
+  },
+
+  openForgotPasswordModal(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const form = document.getElementById('forgotPasswordForm');
+    if (form) form.reset();
+    const loginUser = document.getElementById('loginUsername')?.value?.trim();
+    const uIn = document.getElementById('forgotUsernameInput');
+    if (uIn && loginUser) uIn.value = loginUser;
+    const modal = document.getElementById('forgotPasswordModal');
+    if (modal) modal.style.display = 'flex';
+  },
+
+  closeForgotPasswordModal() {
+    const modal = document.getElementById('forgotPasswordModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async handleForgotPasswordSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const username = document.getElementById('forgotUsernameInput')?.value?.trim() || '';
+    const phone = document.getElementById('forgotPhoneInput')?.value?.trim() || '';
+    const note = document.getElementById('forgotNoteInput')?.value?.trim() || '';
+    const btn = document.getElementById('forgotSubmitBtn');
+    if (!username) {
+      this.showToast('Please enter your Staff ID / Username.', 'error');
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.requestForgotPassword(username, phone, note);
+      this.showToast(res.message || 'Password reset request sent to Master Admin!', 'success');
+      this.closeForgotPasswordModal();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   },
 
   togglePasswordVisibility(inputId, btn) {
@@ -718,9 +756,32 @@ const App = {
       }
       if (roleTag) roleTag.textContent = this.formatRoleLabel(user.role);
 
+      // Holiday & Active Shift Display
+      const holBanner = document.getElementById('staffHolidayBanner');
+      if (holBanner) {
+        if (data.todayHoliday) {
+          const isWs = data.todayHoliday.holiday_type === 'working_saturday';
+          holBanner.style.display = 'block';
+          holBanner.style.background = isWs ? '#FFFBEB' : '#F5F3FF';
+          holBanner.style.borderColor = isWs ? '#FDE68A' : '#DDD6FE';
+          holBanner.style.color = isWs ? '#B45309' : '#5B21B6';
+          holBanner.textContent = isWs
+            ? `🗓️ Declared Working Day: ${data.todayHoliday.title}`
+            : `🎉 Official Campus Holiday Today: ${data.todayHoliday.title}`;
+        } else {
+          holBanner.style.display = 'none';
+        }
+      }
+      this.currentShiftInfo = data.shift || null;
+      const shiftBar = document.getElementById('staffShiftBadgeBar');
+      if (shiftBar && data.shift) {
+        shiftBar.textContent = `Shift: ${data.shift.shiftName} • Window ${this.formatTime(data.shift.startTime)} – ${this.formatTime(data.shift.cutoffTime)} (Cutoff ${this.formatTime(data.shift.cutoffTime)})`;
+      }
+
       // Today's Check-In / Check-Out Status
       const checkIn = data.today_check_in || data.todayAttendance;
       this.renderBiometricCard('staff', checkIn);
+      this.renderMyMissPunchList('staffMyMissPunchList', data.myMissPunchRequests || []);
 
       // Leave Balances (remaining balance = total - used)
       const lb = data.leave_balances || data.leaveBalance;
@@ -737,6 +798,16 @@ const App = {
       if (!isNonTeaching) {
         this.populatePeriodDropdowns();
         this.renderMyPeriodLogs('staffMyLogsTableBody', data.myTodayLogs || []);
+      }
+      this.renderStaffSubstitutions(data.mySubstitutions || [], isNonTeaching);
+
+      // Watchman Gate Visitor Log Section
+      const visitorSection = document.getElementById('watchmanVisitorSection');
+      if (visitorSection) {
+        visitorSection.style.display = user.role === 'watchman' ? 'block' : 'none';
+      }
+      if (user.role === 'watchman') {
+        this.loadWatchmanGateVisitors().catch(() => {});
       }
 
       // Render Recent History immediately
@@ -1568,6 +1639,7 @@ const App = {
       // Render HOD Personal Biometric Attendance, Duty Dropdowns, Balances & History
       const hodCheckIn = data.hodTodayAttendance || staffData.today_check_in || staffData.todayAttendance || null;
       this.renderBiometricCard('hod', hodCheckIn);
+      this.renderMyMissPunchList('hodMyMissPunchList', staffData.myMissPunchRequests || []);
       this.renderLeaveBalancesCard('hod', staffData.leave_balances || staffData.leaveBalance, staffData.active_leave || staffData.activeLeaveToday);
 
       this.departmentsCache = staffData.departments || this.departmentsCache || [];
@@ -1600,6 +1672,7 @@ const App = {
 
       this.renderLateCheckInsList('hodLateCheckInsList', this.hodLateListCache, 'No late check-ins recorded in department today.');
       this.renderHodStaffTable(this.hodStaffListCache);
+      this.renderHodSubstitutions(data.todaySubstitutions || []);
       this.renderHodDutyTable(data.todayDutyLogs || data.today_duties || []);
       this.renderHodPendingLeaves(deptLeaves);
       this.renderHodMonthlyReport(data.monthlyReport || data.monthly_report || []);
@@ -1682,13 +1755,13 @@ const App = {
       const lateMins = s.late_minutes ?? (isLate ? this.getLateMinutes(s.check_in_time) : 0);
       const lateDur = this.formatLateDuration(lateMins);
       return `
-        <tr>
+        <tr style="cursor:pointer;" onclick="App.openAttendanceProofModal(${s.id})">
           <td>
             <div style="display:flex; align-items:center; gap:8px;">
               <img src="${s.profile_photo || s.photo_url || '/icons/college-logo.png'}" style="width:32px; height:32px; border-radius:50%; object-fit:cover; border:1.5px solid #B91C1C;">
               <div>
-                <strong>${this.escapeHtml(s.full_name)}</strong><br>
-                <span style="font-size:11px; color:#64748B;">Staff ID: ${this.escapeHtml(s.username)}</span>
+                <strong style="color:#B91C1C;">${this.escapeHtml(s.full_name)}</strong><br>
+                <span style="font-size:11px; color:#64748B;">Staff ID: ${this.escapeHtml(s.username)} • Tap for Proof</span>
               </div>
             </div>
           </td>
@@ -1887,14 +1960,38 @@ const App = {
       setMetric('adminMetricNotCheckedIn', st.notCheckedIn ?? st.not_checked_in ?? 0);
       setMetric('adminMetricWorkingNow', st.staffCurrentlyWorking ?? st.currently_working ?? 0);
 
+      this.adminTodayStr = data.today || '';
       this.adminCheckInsCache = data.staffCheckIns || data.staff_attendance_today || [];
       this.adminSupportCheckInsCache = data.supportStaffCheckIns || [];
       this.adminSupportStats = data.supportStats || {};
       this.adminLateCheckInsCache = data.lateCheckIns || [];
       this.adminOnLeaveListCache = data.onLeaveList || [];
+      this.adminShiftsCache = data.shifts || [];
+      this.adminTodayHoliday = data.todayHoliday || null;
+      this.adminDeptAnalyticsCache = data.departmentAnalytics || [];
+      this.adminSubstitutionsCache = data.todaySubstitutions || [];
+      this.lopLateRule = data.lopLateRule || 'track_only';
+
+      const adminHolBanner = document.getElementById('adminHolidayBanner');
+      if (adminHolBanner) {
+        if (this.adminTodayHoliday) {
+          const isWs = this.adminTodayHoliday.holiday_type === 'working_saturday';
+          adminHolBanner.style.display = 'block';
+          adminHolBanner.style.background = isWs ? '#FFFBEB' : '#F5F3FF';
+          adminHolBanner.style.borderColor = isWs ? '#FDE68A' : '#DDD6FE';
+          adminHolBanner.style.color = isWs ? '#B45309' : '#5B21B6';
+          adminHolBanner.textContent = isWs
+            ? `🗓️ Declared Working Day Today: ${this.adminTodayHoliday.title}`
+            : `🎉 Official Campus Holiday Today: ${this.adminTodayHoliday.title}`;
+        } else {
+          adminHolBanner.style.display = 'none';
+        }
+      }
+
       this.renderLateCheckInsList('adminLateCheckInsList', this.adminLateCheckInsCache, 'No late check-ins today! All checked-in faculty arrived within 09:50 AM – 10:10 AM.');
       this.renderAdminTodayStaff(this.adminCheckInsCache);
       this.renderAdminSupportStaff(this.adminSupportCheckInsCache, this.adminSupportStats);
+      this.renderAdminSubstitutions(this.adminSubstitutionsCache, isAdminOnly);
       this.renderAdminRecentActivities(data.recentActivities || data.recent_activities || []);
 
       // Users & Academic Caches populated cleanly in 1 roundtrip
@@ -1911,6 +2008,7 @@ const App = {
         }
         const checkIn = auxRes.today_check_in || auxRes.todayAttendance || null;
         this.renderBiometricCard('oversight', checkIn);
+        this.renderMyMissPunchList('oversightMyMissPunchList', auxRes.myMissPunchRequests || []);
         this.populatePeriodDropdowns();
         this.renderMyPeriodLogs('oversightMyLogsTableBody', auxRes.myTodayLogs || []);
         this.renderAttendanceHistory('oversightHistoryTableBody', auxRes.recent_history || auxRes.recentHistory || []);
@@ -1926,6 +2024,19 @@ const App = {
       if (adminFilterDept && this.departmentsCache.length > 0) {
         adminFilterDept.innerHTML = '<option value="">All Departments</option>' +
           this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
+      }
+      const reportDeptEl = document.getElementById('adminReportDeptSelect');
+      if (reportDeptEl && this.departmentsCache.length > 0) {
+        reportDeptEl.innerHTML = '<option value="">All Departments</option>' +
+          this.departmentsCache.map(d => `<option value="${d.id}">${this.escapeHtml(d.name)}</option>`).join('');
+      }
+      const reportMonthEl = document.getElementById('adminReportMonthInput');
+      if (reportMonthEl && !reportMonthEl.value && data.today) {
+        reportMonthEl.value = data.today.slice(0, 7);
+      }
+      const visitorDateEl = document.getElementById('adminVisitorFilterDate');
+      if (visitorDateEl && !visitorDateEl.value && data.today) {
+        visitorDateEl.value = data.today;
       }
     } catch (err) {
       this.showToast('Failed to load dashboard: ' + err.message, 'error');
@@ -1962,6 +2073,8 @@ const App = {
       this.switchAdminTab('leaves');
     } else if (key === 'busgps') {
       this.switchAdminTab('busgps');
+    } else if (key === 'visitors') {
+      this.switchAdminTab('visitors');
     } else if (key === 'reports' || key === 'analytics') {
       this.switchAdminTab('reports');
     } else if (key === 'notifications') {
@@ -2015,7 +2128,8 @@ const App = {
       settings: 'adminTabSettings',
       broadcast: 'adminTabBroadcast',
       audit: 'adminTabAudit',
-      busgps: 'adminTabBusGps'
+      busgps: 'adminTabBusGps',
+      visitors: 'adminTabVisitors'
     };
     Object.entries(adminTabIds).forEach(([t, elId]) => {
       const el = document.getElementById(elId);
@@ -2030,6 +2144,7 @@ const App = {
       } else {
         this.filterAdminUsers();
       }
+      if (isAdminOnly) this.loadAdminPasswordRequests().catch(() => {});
     } else if (tab === 'periodlogs') {
       const oversightDutySec = document.getElementById('oversightDutySubmissionSection');
       if (oversightDutySec) oversightDutySec.style.display = isAdminOnly ? 'none' : 'block';
@@ -2039,16 +2154,20 @@ const App = {
         this.loadMyPeriodLogs();
       }
       this.loadAdminPeriodLogs();
-    } else if (tab === 'leaves') this.loadAdminLeaves();
-    else if (tab === 'academics') this.loadAdminAcademics();
+    } else if (tab === 'leaves') {
+      this.loadAdminLeaves();
+      this.loadAdminMissPunchRequests().catch(() => {});
+    } else if (tab === 'academics') this.loadAdminAcademics();
     else if (tab === 'audit') this.loadAdminAuditLogs();
-    else if (tab === 'reports') this.renderAnalyticsCanvas();
+    else if (tab === 'reports') this.loadAdminReportPreview().catch(() => {});
+    else if (tab === 'visitors') this.loadAdminGateVisitors().catch(() => {});
     else if (tab === 'busgps') {
       this.loadBusGpsOverview(true);
       this.startBusGpsAutoRefresh();
     } else if (tab === 'settings') {
       this.syncCampusLocationConfig();
       this.loadCloudBackupStatus();
+      this.loadAdminSettingsExtras().catch(() => {});
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2223,10 +2342,10 @@ const App = {
       ? 'ON LEAVE'
       : (isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace(/_/g, ' ').toUpperCase()));
     return `
-      <tr>
+      <tr style="cursor:pointer;" onclick="App.openAttendanceProofModal(${l.id})" title="Tap to view Selfie &amp; GPS Verification Proof">
         <td>
-          <strong>${this.escapeHtml(l.full_name)}</strong><br>
-          <span style="font-size:11px; color:#64748B;">Staff ID: ${this.escapeHtml(l.username || '-')}</span>
+          <strong style="color:#B91C1C;">${this.escapeHtml(l.full_name)}</strong><br>
+          <span style="font-size:11px; color:#64748B;">ID: ${this.escapeHtml(l.username || '-')} ${l.shift_name ? '• ' + this.escapeHtml(l.shift_name) : ''}</span>
         </td>
         <td><span class="role-tag" style="background:${this.getRoleTagColor(l.role)};">${this.escapeHtml(this.formatRoleLabel(l.role))}</span></td>
         <td>${this.escapeHtml(l.department_name || emptyUnitLabel)}</td>
@@ -2237,6 +2356,7 @@ const App = {
         <td>${l.check_out_time ? this.formatTime(l.check_out_time) : '-'}</td>
         <td style="font-size:11px; color:${l.check_in_gps_verified ? '#059669' : '#64748B'};">
           ${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}
+          ${l.has_check_in_photo ? ' <span style="color:#B91C1C; font-weight:700;">• 📷 Proof</span>' : ''}
         </td>
         <td><span class="status-badge ${badgeCls}">${statusText}</span></td>
       </tr>
@@ -2307,18 +2427,32 @@ const App = {
     } catch (e) {}
   },
 
+  setUserRoleFilter(roleKey, btnEl) {
+    this.adminUserRoleFilter = roleKey || 'all';
+    document.querySelectorAll('#adminUserRoleChips .role-filter-chip').forEach(b => {
+      if (b === btnEl || b.dataset.roleFilter === this.adminUserRoleFilter) b.classList.add('active');
+      else b.classList.remove('active');
+    });
+    this.filterAdminUsers();
+  },
+
   filterAdminUsers() {
     const search = (document.getElementById('adminUserSearchInput') || {}).value || '';
     const q = search.toLowerCase();
+    const roleFilter = this.adminUserRoleFilter || 'all';
     const tbody = document.getElementById('adminUsersTableBody');
     if (!tbody) return;
 
     const filtered = (this.adminUsersCache || []).filter(u => {
       if (u.role === 'admin' || u.role === 'student') return false;
+      if (roleFilter === 'teaching' && !['staff', 'assistant_professor'].includes(u.role)) return false;
+      if (roleFilter === 'leadership' && !['principal', 'vice_principal'].includes(u.role)) return false;
+      if (!['all', 'teaching', 'leadership'].includes(roleFilter) && u.role !== roleFilter) return false;
       const roleReadable = this.formatRoleLabel(u.role).toLowerCase();
       return (u.full_name || '').toLowerCase().includes(q) ||
              (u.username || '').toLowerCase().includes(q) ||
              (u.department_name || '').toLowerCase().includes(q) ||
+             (u.shift_name || '').toLowerCase().includes(q) ||
              (u.role || '').toLowerCase().includes(q) ||
              roleReadable.includes(q);
     });
@@ -2428,6 +2562,13 @@ const App = {
     if (submitBtn) submitBtn.innerHTML = `<span>${isEdit ? '💾 Save Profile Changes' : 'Register Account'}</span>`;
   },
 
+  populateShiftSelectOptions(selectEl) {
+    if (!selectEl) return;
+    const shifts = this.adminShiftsCache || [];
+    selectEl.innerHTML = '<option value="">General College Shift (09:50 AM – 10:10 AM Default)</option>' +
+      shifts.map(s => `<option value="${s.id}">${this.escapeHtml(s.name)} (${this.formatTime(s.start_time)} – ${this.formatTime(s.cutoff_time)} cutoff)</option>`).join('');
+  },
+
   openCreateUserModal() {
     if (!this.currentUser || this.currentUser.role !== 'admin') {
       this.showToast('Only Master Administrator can register accounts.', 'warning');
@@ -2439,6 +2580,7 @@ const App = {
     if (form) form.reset();
 
     this.populateDeptSelectOptions(document.getElementById('newUserDept'));
+    this.populateShiftSelectOptions(document.getElementById('newUserShift'));
     this.configureUserModalMode(false);
     const pwdInput = document.getElementById('newPassword');
     if (pwdInput) pwdInput.value = 'kcas123';
@@ -2467,6 +2609,7 @@ const App = {
     if (form) form.reset();
 
     this.populateDeptSelectOptions(document.getElementById('newUserDept'));
+    this.populateShiftSelectOptions(document.getElementById('newUserShift'));
     this.configureUserModalMode(true);
 
     const roleSelect = document.getElementById('newUserRole');
@@ -2478,6 +2621,7 @@ const App = {
     const pwdEl = document.getElementById('newPassword');
     const phoneEl = document.getElementById('newPhone');
     const deptEl = document.getElementById('newUserDept');
+    const shiftEl = document.getElementById('newUserShift');
     const emailEl = document.getElementById('newEmail');
     const addrEl = document.getElementById('newAddress');
     const desigEl = document.getElementById('newDesignation');
@@ -2487,6 +2631,7 @@ const App = {
     if (pwdEl) pwdEl.value = '';
     if (phoneEl) phoneEl.value = u.phone || '';
     if (deptEl) deptEl.value = u.department_id ? String(u.department_id) : '';
+    if (shiftEl) shiftEl.value = u.shift_id ? String(u.shift_id) : '';
     if (emailEl) emailEl.value = u.email || '';
     if (addrEl) addrEl.value = u.address || '';
     this.setSelectValueWithFallback(desigEl, u.designation || this.formatRoleLabel(u.role));
@@ -2565,6 +2710,7 @@ const App = {
     const phone = document.getElementById('newPhone').value.trim();
     const designation = document.getElementById('newDesignation').value;
     const deptId = document.getElementById('newUserDept').value;
+    const shiftVal = (document.getElementById('newUserShift') || {}).value || '';
     const email = document.getElementById('newEmail').value.trim();
     const address = document.getElementById('newAddress').value.trim();
 
@@ -2581,6 +2727,7 @@ const App = {
         phone,
         designation,
         departmentId: deptId ? parseInt(deptId, 10) : null,
+        shiftId: shiftVal ? parseInt(shiftVal, 10) : null,
         email,
         address
       };
@@ -2702,15 +2849,23 @@ const App = {
           </td>
           <td><span class="status-badge ${badgeCls}">${this.escapeHtml(st.toUpperCase())}</span></td>
           <td>
-            ${st === 'pending' && isAdminOnly ? `
-              <button class="btn btn-primary btn-sm" onclick="App.openReviewLeaveById(${l.id})">
-                <span>⚖️ Approve / Reject</span>
-              </button>
-            ` : `
-              <span style="font-size:11px; color:#64748B;">
-                ${st === 'pending' ? 'Pending Admin Approval' : (l.reviewed_by_name ? 'By ' + this.escapeHtml(l.reviewed_by_name) : 'Reviewed')}
-              </span>
-            `}
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              ${st === 'pending' && isAdminOnly ? `
+                <button class="btn btn-primary btn-sm" onclick="App.openReviewLeaveById(${l.id})">
+                  <span>⚖️ Approve / Reject</span>
+                </button>
+              ` : `
+                <span style="font-size:11px; color:#64748B;">
+                  ${st === 'pending' ? 'Pending Admin Approval' : (l.reviewed_by_name ? 'By ' + this.escapeHtml(l.reviewed_by_name) : 'Reviewed')}
+                </span>
+              `}
+              ${st === 'approved' && isAdminOnly && !this.isNonTeachingRole(l.role) ? `
+                <button class="btn btn-outline btn-sm" onclick="App.openAssignSubstituteModal(${l.staff_id}, ${l.id}, '${this.escapeHtml(l.from_date)}')" title="Assign Substitute / Proxy">🔄 Proxy</button>
+              ` : ''}
+              ${st !== 'pending' && isAdminOnly ? `
+                <button class="btn btn-light btn-sm" onclick="App.shareLeaveWhatsApp(${l.id})" title="Share Leave Status on WhatsApp">📲</button>
+              ` : ''}
+            </div>
           </td>
         </tr>
       `;
@@ -3319,13 +3474,25 @@ const App = {
   // Reports & Analytics Export (Real Authenticated Server Export)
   // -------------------------------------------------------------
   handleReportTypeChange() {
-    this.renderAnalyticsCanvas();
+    this.loadAdminReportPreview().catch(() => {});
   },
 
-  async exportAttendanceCsv() {
+  getAdminReportFilterParams() {
+    const type = (document.getElementById('adminReportTypeSelect') || {}).value || 'daily';
+    const month = (document.getElementById('adminReportMonthInput') || {}).value || '';
+    const role = (document.getElementById('adminReportRoleSelect') || {}).value || '';
+    const department_id = (document.getElementById('adminReportDeptSelect') || {}).value || '';
+    const params = { type };
+    if (month) params.month = month;
+    if (role) params.role = role;
+    if (department_id) params.department_id = department_id;
+    return params;
+  },
+
+  async exportAttendanceCsv(format = 'csv') {
     try {
-      const month = (document.getElementById('adminReportMonthInput') || {}).value || '';
-      const url = API.getExportReportUrl('csv', month ? { month } : {});
+      const params = this.getAdminReportFilterParams();
+      const url = API.getExportReportUrl(format === 'excel' ? 'excel' : 'csv', params);
       const token = API.getToken();
 
       const resp = await fetch(url, {
@@ -3336,12 +3503,13 @@ const App = {
       const dlUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = dlUrl;
-      link.download = `KCAS_Attendance_Report_${new Date().toISOString().substring(0, 10)}.csv`;
+      const ext = format === 'excel' ? 'xls' : 'csv';
+      link.download = `KCAS_${params.type || 'attendance'}_report_${new Date().toISOString().substring(0, 10)}.${ext}`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(dlUrl);
-      this.showToast('Attendance report exported to CSV successfully.', 'success');
+      this.showToast(`Attendance report exported to ${ext.toUpperCase()} successfully.`, 'success');
     } catch (err) {
       this.showToast(err.message || 'Export failed', 'error');
     }
@@ -3351,37 +3519,50 @@ const App = {
     window.print();
   },
 
-  renderAnalyticsCanvas() {
+  renderAnalyticsCanvas(customMetrics = null) {
     const canvas = document.getElementById('adminAnalyticsCanvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    const st = this.adminCheckInsCache || [];
-    const total = Math.max(1, st.length);
-    const present = st.filter(s => s.check_in_time).length;
-    const gpsOk = st.filter(s => s.check_in_gps_verified).length;
-    const faceOk = st.filter(s => s.check_in_face_verified).length;
-    const checkedOut = st.filter(s => s.check_out_time).length;
+    const reportType = (document.getElementById('adminReportTypeSelect') || {}).value || 'daily';
+    let metrics = customMetrics;
+    if (!metrics && reportType === 'dept' && Array.isArray(this.adminDeptAnalyticsCache) && this.adminDeptAnalyticsCache.length > 0) {
+      metrics = this.adminDeptAnalyticsCache.slice(0, 6).map(d => ({
+        label: String(d.departmentName || 'Dept').replace(/^Department of\s+/i, '').slice(0, 12),
+        val: d.present,
+        pct: d.attendancePct
+      }));
+    }
 
-    const metrics = [
-      { label: 'Total Faculty', val: total, pct: 100 },
-      { label: 'Present Today', val: present, pct: Math.round((present / total) * 100) },
-      { label: 'GPS Verified', val: gpsOk, pct: Math.round((gpsOk / total) * 100) },
-      { label: 'Face Match', val: faceOk, pct: Math.round((faceOk / total) * 100) },
-      { label: 'Checked Out', val: checkedOut, pct: Math.round((checkedOut / total) * 100) }
-    ];
+    if (!metrics) {
+      const st = this.adminCheckInsCache || [];
+      const total = Math.max(1, st.length);
+      const present = st.filter(s => s.check_in_time).length;
+      const gpsOk = st.filter(s => s.check_in_gps_verified).length;
+      const faceOk = st.filter(s => s.check_in_face_verified).length;
+      const checkedOut = st.filter(s => s.check_out_time).length;
 
-    const barWidth = 52;
-    const gap = 52;
-    const startX = 48;
+      metrics = [
+        { label: 'Total Faculty', val: total, pct: 100 },
+        { label: 'Present Today', val: present, pct: Math.round((present / total) * 100) },
+        { label: 'GPS Verified', val: gpsOk, pct: Math.round((gpsOk / total) * 100) },
+        { label: 'Face Match', val: faceOk, pct: Math.round((faceOk / total) * 100) },
+        { label: 'Checked Out', val: checkedOut, pct: Math.round((checkedOut / total) * 100) }
+      ];
+    }
+
+    const count = Math.max(1, metrics.length);
+    const barWidth = Math.min(54, Math.floor(420 / count));
+    const gap = Math.max(24, Math.floor((520 - count * barWidth) / Math.max(1, count)));
+    const startX = 36;
     const baseY = 160;
     ctx.font = '11px sans-serif';
 
     for (let i = 0; i < metrics.length; i++) {
       const m = metrics[i];
       const x = startX + i * (barWidth + gap);
-      const h = Math.max(6, m.pct * 1.15);
+      const h = Math.max(6, Math.min(100, m.pct) * 1.15);
       const y = baseY - h;
 
       ctx.fillStyle = '#B91C1C';
@@ -3391,10 +3572,10 @@ const App = {
       ctx.fill();
 
       ctx.fillStyle = '#0F172A';
-      ctx.fillText(`${m.val} (${m.pct}%)`, x + 2, y - 6);
+      ctx.fillText(`${m.val} (${m.pct}%)`, x, y - 6);
 
       ctx.fillStyle = '#64748B';
-      ctx.fillText(m.label, x - 4, baseY + 18);
+      ctx.fillText(m.label, x - 2, baseY + 18);
     }
   },
 
@@ -3815,14 +3996,27 @@ const App = {
       const accEl = document.getElementById('protrackAccountInput');
       const pwdEl = document.getElementById('protrackPasswordInput');
       const enEl = document.getElementById('protrackEnabledCheckbox');
+      const speedEl = document.getElementById('busSpeedLimitInput');
       const badgeEl = document.getElementById('protrackConfigBadge');
       if (baseEl && cfg.apiBase && !baseEl.matches(':focus')) baseEl.value = cfg.apiBase;
       if (accEl && cfg.account !== undefined && !accEl.matches(':focus')) accEl.value = cfg.account || '';
       if (pwdEl && cfg.hasPassword) pwdEl.placeholder = '•••••••• (Saved — leave blank to keep)';
       if (enEl) enEl.checked = cfg.enabled !== false;
+      if (speedEl && cfg.speedLimitKmh && !speedEl.matches(':focus')) speedEl.value = cfg.speedLimitKmh;
       if (badgeEl) {
         badgeEl.className = `status-badge ${cfg.configured ? 'status-present' : 'status-late'}`;
         badgeEl.textContent = cfg.configured ? '✅ PROTRACK CONFIGURED' : '⚙️ SETUP REQUIRED';
+      }
+
+      const speedBanner = document.getElementById('busOverspeedAlertBanner');
+      if (speedBanner) {
+        const overspeedList = res.overspeedBuses || [];
+        if (overspeedList.length > 0) {
+          speedBanner.style.display = 'block';
+          speedBanner.textContent = '⚠️ OVERSPEED ALERT: ' + overspeedList.map(o => `${o.busNumber} (${Math.round(o.speed)} km/h > ${o.speedLimitKmh} km/h limit)`).join(' • ');
+        } else {
+          speedBanner.style.display = 'none';
+        }
       }
 
       const lastSyncEl = document.getElementById('busGpsLastSyncText');
@@ -3873,21 +4067,33 @@ const App = {
 
       const accText = b.accStatus === 1 ? '🔑 IGNITION ON' : (b.accStatus === 0 ? '🔒 IGNITION OFF' : 'ACC N/A');
       const pingText = b.latestPingMs ? new Date(b.latestPingMs).toLocaleString('en-IN') : 'No GPS signal yet';
-      const distText = b.distanceKm != null ? `${b.distanceKm} km from KCAS` : 'Location pending';
+      const distText = b.distanceKm != null
+        ? `${b.distanceKm} km from KCAS${b.campusEtaMinutes ? ` (ETA ~${b.campusEtaMinutes} min)` : ''}`
+        : 'Location pending';
+      const stopCount = Array.isArray(b.stops) ? b.stops.length : 0;
+      let stopLine = '';
+      if (b.arrivedStop) {
+        stopLine = `<div style="font-size:11.5px; color:#059669; font-weight:700; margin-top:4px;">🟢 Arrived at Stop: ${this.escapeHtml(b.arrivedStop.stopName)}</div>`;
+      } else if (b.nearestStop) {
+        const stopDistKm = b.nearestStop.distanceMeters != null ? `${(b.nearestStop.distanceMeters / 1000).toFixed(2)} km` : '';
+        stopLine = `<div style="font-size:11.5px; color:#1E40AF; margin-top:4px;">🛑 Nearest Stop: ${this.escapeHtml(b.nearestStop.stopName)}${stopDistKm ? ` (${stopDistKm})` : ''}${b.etaMinutes ? ` • ETA ~${b.etaMinutes} min` : ''}</div>`;
+      }
 
       return `
-        <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px;">
+        <div style="background:#FFFFFF; border:${b.isOverspeed ? '1.5px solid #FCA5A5' : '1px solid #E2E8F0'}; border-radius:12px; padding:12px 14px;">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
             <div>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <strong style="font-size:14.5px; color:#0F172A;">🚌 ${this.escapeHtml(b.busNumber)}</strong>
                 <span style="font-size:11px; color:#64748B; font-family:monospace;">IMEI: ${this.escapeHtml(b.imei)}</span>
+                ${b.isOverspeed ? `<span class="badge-overspeed">⚠️ OVERSPEED &gt;${b.speedLimitKmh} km/h</span>` : ''}
               </div>
               <div style="font-size:12px; color:#475569; margin-top:3px;">
                 ${b.routeName ? `<strong>Route:</strong> ${this.escapeHtml(b.routeName)}` : 'College Route'}
                 ${b.driverName ? ` • Driver: ${this.escapeHtml(b.driverName)}` : ''}
                 ${b.driverPhone ? ` • <a href="tel:${this.escapeHtml(b.driverPhone)}" style="color:#B91C1C; font-weight:700; text-decoration:none;">📞 ${this.escapeHtml(b.driverPhone)}</a>` : ''}
               </div>
+              ${stopLine}
             </div>
             <div>${statusBadge}</div>
           </div>
@@ -3901,7 +4107,9 @@ const App = {
               ${b.lat != null && b.lng != null ? `
                 <button type="button" class="btn btn-outline btn-sm" onclick="App.focusBusOnMap(${b.id})">📍 Map</button>
                 <a href="${this.escapeHtml(b.googleMapsUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">🗺️ Google Maps</a>
+                <button type="button" class="btn btn-light btn-sm" onclick="App.shareBusWhatsApp(${b.id})" title="Share Bus Live Location">📲</button>
               ` : ''}
+              <button type="button" class="btn btn-outline btn-sm" onclick="App.openBusStopsModal(${b.id})">🛑 Stops (${stopCount})</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="App.openBusModal(${b.id})">✏️ Edit</button>
               <button type="button" class="btn btn-danger btn-sm" onclick="App.handleDeleteBus(${b.id}, '${this.escapeHtml(b.busNumber)}')">🗑️</button>
             </div>
@@ -4010,16 +4218,30 @@ const App = {
 
     for (const b of tracked) {
       boundsPts.push([b.lat, b.lng]);
-      const color = b.status === 'moving' ? '#059669' : (b.status === 'idling' ? '#D97706' : '#2563EB');
+      const color = b.isOverspeed ? '#DC2626' : (b.status === 'moving' ? '#059669' : (b.status === 'idling' ? '#D97706' : '#2563EB'));
       const busIcon = window.L.divIcon({
         className: 'kcas-bus-pin',
         html: `<div style="background:${color};color:#fff;padding:3px 8px;border-radius:12px;font-weight:800;font-size:11px;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3);">🚌 ${this.escapeHtml(b.busNumber)}</div>`,
         iconSize: [110, 24]
       });
       const marker = window.L.marker([b.lat, b.lng], { icon: busIcon })
-        .bindPopup(`<strong>🚌 ${this.escapeHtml(b.busNumber)}</strong><br>Speed: ${Math.round(b.speed)} km/h<br>Distance: ${b.distanceKm ?? '?'} km from KCAS`)
+        .bindPopup(`<strong>🚌 ${this.escapeHtml(b.busNumber)}</strong><br>Speed: ${Math.round(b.speed)} km/h${b.isOverspeed ? ' (⚠️ Overspeed)' : ''}<br>Distance: ${b.distanceKm ?? '?'} km from KCAS`)
         .addTo(this._busMarkersLayer);
       this._busLeafletMarkers[b.id] = marker;
+
+      for (const st of (b.stops || [])) {
+        if (st.latitude != null && st.longitude != null) {
+          boundsPts.push([st.latitude, st.longitude]);
+          const stopIcon = window.L.divIcon({
+            className: 'kcas-stop-pin',
+            html: `<div style="background:#1E40AF;color:#fff;padding:2px 6px;border-radius:10px;font-weight:700;font-size:10px;white-space:nowrap;border:1.5px solid #fff;">🛑 ${this.escapeHtml(st.stopName)}</div>`,
+            iconSize: [90, 20]
+          });
+          window.L.marker([st.latitude, st.longitude], { icon: stopIcon })
+            .bindPopup(`<strong>🛑 ${this.escapeHtml(st.stopName)}</strong><br>${this.escapeHtml(b.busNumber)}${st.expectedTime ? `<br>Expected: ${this.escapeHtml(st.expectedTime)}` : ''}`)
+            .addTo(this._busMarkersLayer);
+        }
+      }
     }
 
     if (boundsPts.length > 1) {
@@ -4109,6 +4331,7 @@ const App = {
         account: document.getElementById('protrackAccountInput')?.value.trim(),
         password: document.getElementById('protrackPasswordInput')?.value,
         enabled: document.getElementById('protrackEnabledCheckbox')?.checked !== false,
+        speedLimitKmh: parseInt(document.getElementById('busSpeedLimitInput')?.value || '60', 10),
         testConnection: true
       };
       const res = await API.saveBusGpsConfig(payload);
@@ -4136,6 +4359,743 @@ const App = {
     } finally {
       if (btn) btn.disabled = false;
     }
+  },
+
+  // -------------------------------------------------------------
+  // Holidays, Shifts & Monthly Payroll LOP Rule (v1.3.0)
+  // -------------------------------------------------------------
+  async loadAdminSettingsExtras() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    try {
+      const [settingsRes, shiftsRes] = await Promise.all([
+        API.getAdminSettings(),
+        API.getShifts()
+      ]);
+      const settingsList = settingsRes.settings || [];
+      const lopObj = settingsList.find(s => s.key === 'lop_late_rule');
+      const lopSel = document.getElementById('settingLopLateRuleSelect');
+      if (lopSel && lopObj) lopSel.value = lopObj.value || 'track_only';
+      this.adminHolidaysCache = settingsRes.holidays || [];
+      this.renderAdminHolidaysList(this.adminHolidaysCache);
+      this.adminShiftsCache = shiftsRes.shifts || [];
+      this.renderAdminShiftsList(this.adminShiftsCache);
+    } catch (e) {}
+  },
+
+  async saveLopRuleSetting() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const val = document.getElementById('settingLopLateRuleSelect')?.value || 'track_only';
+    try {
+      await API.updateAdminSettings({ lop_late_rule: val });
+      this.lopLateRule = val;
+      this.showToast('Monthly LOP late calculation rule saved!', 'success');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  renderAdminHolidaysList(holidays) {
+    const el = document.getElementById('adminHolidaysList');
+    if (!el) return;
+    if (!holidays || holidays.length === 0) {
+      el.innerHTML = '<span style="color:#64748B;">No holidays configured yet. Sundays are automatically marked weekend holidays.</span>';
+      return;
+    }
+    el.innerHTML = holidays.map(h => {
+      const isWs = h.holiday_type === 'working_saturday';
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:8px; padding:8px 10px;">
+          <div>
+            <strong>${this.escapeHtml(h.title)}</strong> • <span style="font-family:monospace;">${this.escapeHtml(h.date)}</span>
+            <span class="role-tag" style="margin-left:6px; background:${isWs ? '#D97706' : '#6D28D9'};">${isWs ? 'WORKING SAT' : 'HOLIDAY'}</span>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" onclick="App.handleDeleteHoliday(${h.id})">🗑️</button>
+        </div>
+      `;
+    }).join('');
+  },
+
+  async handleAddHoliday(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const title = document.getElementById('holidayTitleInput')?.value.trim();
+    const date = document.getElementById('holidayDateInput')?.value;
+    const holidayType = document.getElementById('holidayTypeSelect')?.value || 'holiday';
+    if (!title || !date) return;
+    try {
+      const res = await API.createHoliday({ title, date, holidayType });
+      this.showToast(res.message || 'Holiday saved!', 'success');
+      document.getElementById('addHolidayForm')?.reset();
+      await this.loadAdminSettingsExtras();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async handleDeleteHoliday(id) {
+    try {
+      const res = await API.deleteHoliday(id);
+      this.showToast(res.message || 'Holiday removed.', 'success');
+      await this.loadAdminSettingsExtras();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  renderAdminShiftsList(shifts) {
+    const el = document.getElementById('adminShiftsList');
+    if (!el) return;
+    if (!shifts || shifts.length === 0) {
+      el.innerHTML = '<span style="color:#64748B;">Loading shifts...</span>';
+      return;
+    }
+    el.innerHTML = shifts.map(s => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:8px; padding:8px 10px;">
+        <div>
+          <strong>${this.escapeHtml(s.name)}</strong> <span style="font-size:11px; color:#64748B;">(${this.escapeHtml(s.code)})</span>
+          ${s.is_night_shift ? '<span class="role-tag" style="background:#1E293B;">NIGHT</span>' : ''}
+          ${s.is_default ? '<span class="role-tag" style="background:#059669;">DEFAULT</span>' : ''}
+          <div style="font-size:11px; color:#475569;">Window: ${this.escapeHtml(this.formatTime(s.start_time))} – ${this.escapeHtml(this.formatTime(s.cutoff_time))} cutoff • End: ${this.escapeHtml(this.formatTime(s.end_time))}</div>
+        </div>
+        ${!s.is_default ? `<button type="button" class="btn btn-danger btn-sm" onclick="App.handleDeleteShift(${s.id})">🗑️</button>` : ''}
+      </div>
+    `).join('');
+  },
+
+  async handleCreateShift(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const name = document.getElementById('shiftNameInput')?.value.trim();
+    const startTime = document.getElementById('shiftStartInput')?.value;
+    const cutoffTime = document.getElementById('shiftCutoffInput')?.value;
+    const endTime = document.getElementById('shiftEndInput')?.value;
+    const isNightShift = Boolean(document.getElementById('shiftIsNightCheckbox')?.checked);
+    try {
+      const res = await API.createShift({ name, startTime, cutoffTime, endTime, isNightShift });
+      this.showToast(res.message || 'Shift added!', 'success');
+      document.getElementById('addShiftForm')?.reset();
+      await this.loadAdminSettingsExtras();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async handleDeleteShift(id) {
+    try {
+      const res = await API.deleteShift(id);
+      this.showToast(res.message || 'Shift deleted.', 'success');
+      await this.loadAdminSettingsExtras();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  // -------------------------------------------------------------
+  // Miss-Punch Correction Requests & Selfie Proof Modal
+  // -------------------------------------------------------------
+  openMissPunchModal() {
+    const form = document.getElementById('missPunchForm');
+    if (form) form.reset();
+    const dateEl = document.getElementById('missPunchDateInput');
+    if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
+    const modal = document.getElementById('missPunchModal');
+    if (modal) modal.style.display = 'flex';
+  },
+
+  closeMissPunchModal() {
+    const modal = document.getElementById('missPunchModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async handleMissPunchSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const attendanceDate = document.getElementById('missPunchDateInput')?.value;
+    const requestType = document.getElementById('missPunchTypeSelect')?.value;
+    const requestedCheckIn = document.getElementById('missPunchInTimeInput')?.value || '';
+    const requestedCheckOut = document.getElementById('missPunchOutTimeInput')?.value || '';
+    const reason = document.getElementById('missPunchReasonInput')?.value.trim() || '';
+    const btn = document.getElementById('missPunchSubmitBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.submitMissPunchRequest({
+        attendanceDate,
+        requestType,
+        requestedCheckIn,
+        requestedCheckOut,
+        reason
+      });
+      this.showToast(res.message || 'Miss-punch request submitted!', 'success');
+      this.closeMissPunchModal();
+      await this.reloadCurrentRoleDashboard();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  renderMyMissPunchList(containerId, list) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (!list || list.length === 0) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = `
+      <div style="font-size:11px; font-weight:800; color:#64748B; margin-bottom:4px;">MY MISS-PUNCH REQUESTS:</div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        ${list.slice(0, 5).map(r => {
+          const st = (r.status || 'pending').toLowerCase();
+          const cls = st === 'approved' ? 'status-present' : (st === 'rejected' ? 'status-absent' : 'status-pending');
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FAF9F9; border:1px solid #F1F5F9; border-radius:8px; padding:7px 10px; font-size:11.5px;">
+              <div>
+                <strong>${this.escapeHtml(r.attendance_date)}</strong> • ${this.escapeHtml((r.request_type || '').replace(/_/g, ' ').toUpperCase())}
+                ${r.requested_check_in ? ` (In ${this.escapeHtml(r.requested_check_in)})` : ''}
+                ${r.requested_check_out ? ` (Out ${this.escapeHtml(r.requested_check_out)})` : ''}
+              </div>
+              <span class="status-badge ${cls}">${st.toUpperCase()}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  },
+
+  async loadAdminMissPunchRequests() {
+    const tbody = document.getElementById('adminMissPunchTableBody');
+    if (!tbody) return;
+    try {
+      const status = document.getElementById('adminFilterMissPunchStatus')?.value || '';
+      const res = await API.getAdminMissPunchRequests(status);
+      const list = res.requests || [];
+      const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#64748B;">No miss-punch requests found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(r => {
+        const st = (r.status || 'pending').toLowerCase();
+        const cls = st === 'approved' ? 'status-present' : (st === 'rejected' ? 'status-absent' : 'status-pending');
+        return `
+          <tr>
+            <td><strong>${this.escapeHtml(r.staff_name)}</strong><br><span class="role-tag" style="background:${this.getRoleTagColor(r.role)};">${this.escapeHtml(this.formatRoleLabel(r.role))}</span></td>
+            <td>${this.escapeHtml(r.attendance_date)}</td>
+            <td>${this.escapeHtml((r.request_type || '').replace(/_/g, ' ').toUpperCase())}</td>
+            <td style="font-size:12px;">In: ${this.escapeHtml(r.requested_check_in || '-')}<br>Out: ${this.escapeHtml(r.requested_check_out || '-')}</td>
+            <td style="font-size:12px;">${this.escapeHtml(r.reason)}</td>
+            <td><span class="status-badge ${cls}">${st.toUpperCase()}</span></td>
+            <td>
+              ${st === 'pending' && isAdminOnly ? `
+                <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                  <button class="btn btn-primary btn-sm" onclick="App.reviewMissPunch(${r.id}, 'approved')">✓ Approve</button>
+                  <button class="btn btn-danger btn-sm" onclick="App.reviewMissPunch(${r.id}, 'rejected')">✕ Reject</button>
+                </div>
+              ` : `<span style="font-size:11px; color:#64748B;">${r.reviewed_by_name ? 'By ' + this.escapeHtml(r.reviewed_by_name) : (st === 'pending' ? 'Admin Only' : 'Done')}</span>`}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {}
+  },
+
+  async reviewMissPunch(requestId, action) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    try {
+      const res = await API.reviewMissPunchRequest(requestId, action, '');
+      this.showToast(res.message || `Miss-punch ${action}.`, 'success');
+      await Promise.all([this.loadAdminMissPunchRequests(), this.loadAdminDashboard()]);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async openAttendanceProofModal(staffId, dateStr = '') {
+    const modal = document.getElementById('attendanceProofModal');
+    const nameEl = document.getElementById('proofStaffName');
+    const metaEl = document.getElementById('proofMetaBadge');
+    const photosEl = document.getElementById('proofPhotosContainer');
+    const detailsEl = document.getElementById('proofDetailsBox');
+    const mapBtn = document.getElementById('proofMapsLinkBtn');
+    if (!modal) return;
+
+    if (nameEl) nameEl.textContent = 'Loading Biometric Proof...';
+    if (photosEl) photosEl.innerHTML = '';
+    if (detailsEl) detailsEl.innerHTML = 'Fetching selfie & GPS logs...';
+    if (mapBtn) mapBtn.style.display = 'none';
+    modal.style.display = 'flex';
+
+    try {
+      const res = await API.getAttendanceProof(staffId, dateStr);
+      const u = res.user || {};
+      const att = res.attendance;
+      if (nameEl) nameEl.textContent = `${u.full_name || u.username} • ${this.formatRoleLabel(u.role)}`;
+      if (metaEl) metaEl.textContent = `${u.department_name || 'Campus Support'} • Shift: ${res.shift?.shiftName || 'General'} (${res.date})`;
+
+      if (photosEl) {
+        const regImg = u.profile_photo || '/icons/college-logo.png';
+        const inImg = att?.check_in_photo || null;
+        const outImg = att?.check_out_photo || null;
+        photosEl.innerHTML = `
+          <div class="proof-photo-box">
+            <div style="font-size:11px; font-weight:700; color:#64748B; margin-bottom:6px;">REGISTERED PROFILE</div>
+            <img src="${regImg}" alt="Registered Profile">
+          </div>
+          <div class="proof-photo-box">
+            <div style="font-size:11px; font-weight:700; color:#059669; margin-bottom:6px;">CHECK-IN SELFIE</div>
+            ${inImg ? `<img src="${inImg}" alt="Check-In Selfie">` : '<div style="padding:36px 8px; color:#94A3B8; font-size:12px;">No Check-In Selfie</div>'}
+          </div>
+          <div class="proof-photo-box">
+            <div style="font-size:11px; font-weight:700; color:#1D4ED8; margin-bottom:6px;">CHECK-OUT SELFIE</div>
+            ${outImg ? `<img src="${outImg}" alt="Check-Out Selfie">` : '<div style="padding:36px 8px; color:#94A3B8; font-size:12px;">No Check-Out Yet</div>'}
+          </div>
+        `;
+      }
+
+      if (detailsEl) {
+        if (!att) {
+          detailsEl.innerHTML = `<strong>Status:</strong> Not checked in on ${this.escapeHtml(res.date)}.`;
+        } else {
+          detailsEl.innerHTML = `
+            <div><strong>Check-In:</strong> ${this.escapeHtml(att.check_in_time_12hr || '-')} ${att.late_minutes > 0 ? `(+${att.late_minutes}m late)` : ''} • ${att.check_in_distance_m != null ? `${att.check_in_distance_m}m from KCAS Center` : 'GPS Recorded'}</div>
+            <div><strong>Check-Out:</strong> ${this.escapeHtml(att.check_out_time_12hr || 'Still working')} ${att.working_hours ? `• Hours: ${att.working_hours} hrs` : ''}</div>
+            <div><strong>Notes:</strong> ${this.escapeHtml(att.notes || 'Verified Face & GPS')}</div>
+          `;
+        }
+      }
+      if (mapBtn && att && att.check_in_lat != null && att.check_in_lng != null) {
+        mapBtn.href = `https://www.google.com/maps?q=${att.check_in_lat},${att.check_in_lng}`;
+        mapBtn.style.display = 'inline-flex';
+      }
+    } catch (err) {
+      if (detailsEl) detailsEl.innerHTML = `<span style="color:#DC2626;">${this.escapeHtml(err.message)}</span>`;
+    }
+  },
+
+  closeAttendanceProofModal() {
+    const modal = document.getElementById('attendanceProofModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  // -------------------------------------------------------------
+  // Admin Password Reset Requests Queue
+  // -------------------------------------------------------------
+  async loadAdminPasswordRequests() {
+    const card = document.getElementById('adminPasswordRequestsCard');
+    const listEl = document.getElementById('adminPasswordRequestsList');
+    if (!card || !listEl || !this.currentUser || this.currentUser.role !== 'admin') return;
+    try {
+      const res = await API.getPasswordRequests();
+      const pending = (res.requests || []).filter(r => r.status === 'pending');
+      if (pending.length === 0) {
+        card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      listEl.innerHTML = pending.map(r => `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#FFFFFF; border:1px solid #FDE68A; border-radius:8px; padding:8px 12px;">
+          <div>
+            <strong>${this.escapeHtml(r.full_name)}</strong> (<code>${this.escapeHtml(r.username)}</code> • ${this.escapeHtml(this.formatRoleLabel(r.role))})
+            <div style="font-size:11px; color:#64748B;">${r.phone ? '📞 ' + this.escapeHtml(r.phone) : ''} ${r.note ? '• ' + this.escapeHtml(r.note) : ''}</div>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="App.handleResolvePasswordRequest(${r.id}, '${this.escapeHtml(r.username)}', 'resolve')">🔑 Set Password</button>
+            <button type="button" class="btn btn-light btn-sm" onclick="App.handleResolvePasswordRequest(${r.id}, '${this.escapeHtml(r.username)}', 'dismiss')">Dismiss</button>
+          </div>
+        </div>
+      `).join('');
+    } catch (e) {}
+  },
+
+  async handleResolvePasswordRequest(requestId, username, action) {
+    let newPassword = '';
+    if (action === 'resolve') {
+      const promptPwd = prompt(`Enter new password for "${username}" (min 4 chars):`, 'kcas123');
+      if (!promptPwd || !promptPwd.trim()) return;
+      newPassword = promptPwd.trim();
+    }
+    try {
+      const res = await API.resolvePasswordRequest(requestId, action, newPassword);
+      this.showToast(res.message || 'Password request updated!', 'success');
+      await this.loadAdminPasswordRequests();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  // -------------------------------------------------------------
+  // Watchman Gate Visitor & Vehicle Log
+  // -------------------------------------------------------------
+  async loadWatchmanGateVisitors() {
+    const tbody = document.getElementById('watchmanVisitorTableBody');
+    const badge = document.getElementById('watchmanInsideBadge');
+    if (!tbody) return;
+    try {
+      const res = await API.getGateVisitors();
+      const visitors = res.visitors || [];
+      if (badge) badge.textContent = `Inside: ${res.insideCount ?? 0}`;
+      if (visitors.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#64748B;">No gate visitor entries recorded today yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = visitors.map(v => `
+        <tr>
+          <td><strong>${this.escapeHtml(v.visitor_name)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(v.visitor_phone || '-')}</span></td>
+          <td>${this.escapeHtml(v.vehicle_number || '-')}</td>
+          <td><strong>${this.escapeHtml(v.purpose)}</strong>${v.person_to_meet ? `<div style="font-size:11px; color:#64748B;">Meet: ${this.escapeHtml(v.person_to_meet)}</div>` : ''}</td>
+          <td style="font-size:12px;">In: ${this.escapeHtml(this.formatTime(v.check_in_time))}<br>Out: ${v.check_out_time ? this.escapeHtml(this.formatTime(v.check_out_time)) : '-'}</td>
+          <td>
+            ${v.status === 'inside'
+              ? `<button type="button" class="btn btn-outline btn-sm" onclick="App.checkoutVisitor(${v.id})">🚪 Mark Exit</button>`
+              : '<span class="status-badge status-present">EXITED</span>'}
+          </td>
+        </tr>
+      `).join('');
+    } catch (e) {}
+  },
+
+  async loadAdminGateVisitors() {
+    const tbody = document.getElementById('adminVisitorsTableBody');
+    if (!tbody) return;
+    try {
+      const date = document.getElementById('adminVisitorFilterDate')?.value || '';
+      const res = await API.getGateVisitors(date ? { date } : {});
+      const visitors = res.visitors || [];
+      const canEdit = Boolean(res.canEdit);
+      if (visitors.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748B;">No campus gate visitor logs for selected date.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = visitors.map(v => `
+        <tr>
+          <td><strong>${this.escapeHtml(v.visitor_name)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(v.visitor_phone || '-')}</span></td>
+          <td>${this.escapeHtml(v.vehicle_number || '-')}</td>
+          <td><strong>${this.escapeHtml(v.purpose)}</strong>${v.person_to_meet ? `<div style="font-size:11px; color:#64748B;">Meet: ${this.escapeHtml(v.person_to_meet)}</div>` : ''}</td>
+          <td style="font-size:12px;">In: ${this.escapeHtml(this.formatTime(v.check_in_time))}<br>Out: ${v.check_out_time ? this.escapeHtml(this.formatTime(v.check_out_time)) : '-'}</td>
+          <td style="font-size:11.5px;">${this.escapeHtml(v.watchman_name || 'Watchman')}</td>
+          <td>
+            ${v.status === 'inside'
+              ? (canEdit ? `<button type="button" class="btn btn-outline btn-sm" onclick="App.checkoutVisitor(${v.id})">🚪 Exit</button>` : '<span class="status-badge status-late">INSIDE CAMPUS</span>')
+              : '<span class="status-badge status-present">EXITED</span>'}
+          </td>
+        </tr>
+      `).join('');
+    } catch (e) {}
+  },
+
+  async handleGateVisitorSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const btn = document.getElementById('visitorSubmitBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const payload = {
+        visitorName: document.getElementById('visitorNameInput')?.value.trim(),
+        visitorPhone: document.getElementById('visitorPhoneInput')?.value.trim(),
+        vehicleNumber: document.getElementById('visitorVehicleInput')?.value.trim(),
+        purpose: document.getElementById('visitorPurposeInput')?.value.trim(),
+        personToMeet: document.getElementById('visitorMeetInput')?.value.trim()
+      };
+      const res = await API.createGateVisitor(payload);
+      this.showToast(res.message || 'Gate entry logged!', 'success');
+      document.getElementById('watchmanVisitorForm')?.reset();
+      await this.loadWatchmanGateVisitors();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async checkoutVisitor(visitorId) {
+    try {
+      const res = await API.checkoutGateVisitor(visitorId);
+      this.showToast(res.message || 'Visitor checked out!', 'success');
+      await Promise.all([
+        this.loadWatchmanGateVisitors().catch(() => {}),
+        this.loadAdminGateVisitors().catch(() => {})
+      ]);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  // -------------------------------------------------------------
+  // Substitute / Proxy Period Allocation
+  // -------------------------------------------------------------
+  renderStaffSubstitutions(list, isNonTeaching = false) {
+    const card = document.getElementById('staffMySubstitutionsCard');
+    const container = document.getElementById('staffMySubstitutionsList');
+    if (!card || !container) return;
+    if (isNonTeaching || !list || list.length === 0) {
+      card.style.display = 'none';
+      return;
+    }
+    card.style.display = 'block';
+    container.innerHTML = list.map(s => `
+      <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:8px 10px; margin-bottom:6px;">
+        <strong>Period ${s.period_number} • ${this.escapeHtml(s.subject_name)}</strong> (${this.escapeHtml(s.date)})
+        <div style="font-size:11.5px; color:#78350F;">Class: ${this.escapeHtml(s.class_name || '-')} • Proxy: ${this.escapeHtml(s.substitute_staff_name)} for ${this.escapeHtml(s.original_staff_name)}</div>
+      </div>
+    `).join('');
+  },
+
+  renderHodSubstitutions(list) {
+    const el = document.getElementById('hodSubstitutionsList');
+    if (!el) return;
+    if (!list || list.length === 0) {
+      el.innerHTML = 'No substitute classes assigned today.';
+      return;
+    }
+    el.innerHTML = list.map(s => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FFFFFF; border:1px solid #FDE68A; border-radius:8px; padding:7px 10px; margin-bottom:6px;">
+        <div>
+          <strong>P${s.period_number}: ${this.escapeHtml(s.subject_name)}</strong> (${this.escapeHtml(s.class_name || 'Class')}) — <strong>${this.escapeHtml(s.substitute_staff_name)}</strong> covering <em>${this.escapeHtml(s.original_staff_name)}</em>
+        </div>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.removeSubstitution(${s.id})">✕</button>
+      </div>
+    `).join('');
+  },
+
+  renderAdminSubstitutions(list, isAdminOnly) {
+    const card = document.getElementById('adminTodaySubstitutionsCard');
+    const el = document.getElementById('adminTodaySubstitutionsList');
+    if (!card || !el) return;
+    if (!list || list.length === 0) {
+      card.style.display = isAdminOnly ? 'block' : 'none';
+      el.innerHTML = '<span style="color:#64748B;">No proxy / substitute period assignments today.</span>';
+      return;
+    }
+    card.style.display = 'block';
+    el.innerHTML = list.map(s => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:7px 10px; margin-bottom:6px;">
+        <div>
+          <strong>P${s.period_number}: ${this.escapeHtml(s.subject_name)}</strong> • ${this.escapeHtml(s.class_name || s.department_name || 'Class')} — <strong>${this.escapeHtml(s.substitute_staff_name)}</strong> substituting for <em>${this.escapeHtml(s.original_staff_name)}</em>
+        </div>
+        ${isAdminOnly ? `<button type="button" class="btn btn-light btn-sm" onclick="App.removeSubstitution(${s.id})">✕</button>` : ''}
+      </div>
+    `).join('');
+  },
+
+  openAssignSubstituteModal(origStaffId = null, leaveRequestId = null, defaultDate = '') {
+    this._subLeaveRequestId = leaveRequestId || null;
+    const modal = document.getElementById('assignSubstituteModal');
+    const dateEl = document.getElementById('subDateInput');
+    const origEl = document.getElementById('subOriginalStaffSelect');
+    const subEl = document.getElementById('subSubstituteStaffSelect');
+    const clsEl = document.getElementById('subClassSelect');
+    document.getElementById('assignSubstituteForm')?.reset();
+
+    if (dateEl) dateEl.value = defaultDate || this.adminTodayStr || new Date().toISOString().slice(0, 10);
+    const pool = (this.currentUser?.role === 'hod' ? this.hodStaffListCache : this.adminUsersCache) || [];
+    const teachingPool = pool.filter(u => ['staff', 'assistant_professor', 'hod'].includes(u.role));
+    const optsHtml = teachingPool.map(u => `<option value="${u.id}">${this.escapeHtml(u.full_name)} (${this.escapeHtml(this.formatRoleLabel(u.role))})</option>`).join('');
+    if (origEl) {
+      origEl.innerHTML = optsHtml;
+      if (origStaffId) origEl.value = String(origStaffId);
+    }
+    if (subEl) subEl.innerHTML = optsHtml;
+    if (clsEl) {
+      clsEl.innerHTML = '<option value="">-- Optional Class --</option>' +
+        (this.classesCache || []).map(c => `<option value="${c.id}">${this.escapeHtml(c.name)}</option>`).join('');
+    }
+    if (modal) modal.style.display = 'flex';
+  },
+
+  closeAssignSubstituteModal() {
+    const modal = document.getElementById('assignSubstituteModal');
+    if (modal) modal.style.display = 'none';
+    this._subLeaveRequestId = null;
+  },
+
+  async handleAssignSubstituteSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const btn = document.getElementById('subSubmitBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.createSubstitution({
+        leaveRequestId: this._subLeaveRequestId,
+        date: document.getElementById('subDateInput')?.value,
+        periodNumber: document.getElementById('subPeriodSelect')?.value,
+        originalStaffId: document.getElementById('subOriginalStaffSelect')?.value,
+        substituteStaffId: document.getElementById('subSubstituteStaffSelect')?.value,
+        classId: document.getElementById('subClassSelect')?.value || null,
+        subjectName: document.getElementById('subSubjectInput')?.value.trim(),
+        notes: document.getElementById('subNotesInput')?.value.trim()
+      });
+      this.showToast(res.message || 'Substitute period assigned!', 'success');
+      this.closeAssignSubstituteModal();
+      await this.reloadCurrentRoleDashboard();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async removeSubstitution(subId) {
+    try {
+      await API.deleteSubstitution(subId);
+      this.showToast('Substitute assignment removed.', 'success');
+      await this.reloadCurrentRoleDashboard();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  // -------------------------------------------------------------
+  // College Bus Route Stops & WhatsApp Share (Admin Only for Bus GPS)
+  // -------------------------------------------------------------
+  async openBusStopsModal(busId) {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const b = this._busGpsMapById?.[busId];
+    const modal = document.getElementById('busStopsModal');
+    const titleEl = document.getElementById('busStopsModalTitle');
+    const busIdIn = document.getElementById('stopBusIdInput');
+    if (busIdIn) busIdIn.value = String(busId);
+    if (titleEl) titleEl.textContent = `🛑 Stops & ETA • ${b ? b.busNumber : 'College Bus'}`;
+    if (modal) modal.style.display = 'flex';
+    await this.loadBusStopsList(busId);
+  },
+
+  closeBusStopsModal() {
+    const modal = document.getElementById('busStopsModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async loadBusStopsList(busId) {
+    const el = document.getElementById('busStopsListContainer');
+    if (!el) return;
+    try {
+      const res = await API.getBusStops(busId);
+      const stops = res.stops || [];
+      if (stops.length === 0) {
+        el.innerHTML = '<span style="color:#64748B;">No route stops added for this bus yet.</span>';
+        return;
+      }
+      el.innerHTML = stops.map(s => `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:8px; padding:8px 10px;">
+          <div>
+            <strong>#${s.stop_order} ${this.escapeHtml(s.stop_name)}</strong> ${s.expected_time ? `• 🕒 ${this.escapeHtml(s.expected_time)}` : ''}
+            <div style="font-size:11px; color:#64748B;">(${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)})</div>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" onclick="App.deleteBusStop(${s.id}, ${busId})">🗑️</button>
+        </div>
+      `).join('');
+    } catch (e) {}
+  },
+
+  async handleAddBusStopSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const busId = document.getElementById('stopBusIdInput')?.value;
+    try {
+      const res = await API.createBusStop({
+        busId,
+        stopName: document.getElementById('stopNameInput')?.value.trim(),
+        stopOrder: document.getElementById('stopOrderInput')?.value || 1,
+        latitude: document.getElementById('stopLatInput')?.value,
+        longitude: document.getElementById('stopLngInput')?.value,
+        expectedTime: document.getElementById('stopExpectedTimeInput')?.value.trim(),
+        radiusMeters: document.getElementById('stopRadiusInput')?.value || 250
+      });
+      this.showToast(res.message || 'Route stop added!', 'success');
+      document.getElementById('stopNameInput').value = '';
+      await Promise.all([this.loadBusStopsList(busId), this.loadBusGpsOverview(false, true)]);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async deleteBusStop(stopId, busId) {
+    try {
+      await API.deleteBusStop(stopId);
+      this.showToast('Stop removed.', 'success');
+      await Promise.all([this.loadBusStopsList(busId), this.loadBusGpsOverview(false, true)]);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async loadAdminReportPreview() {
+    const headEl = document.getElementById('adminReportPreviewHead');
+    const bodyEl = document.getElementById('adminReportPreviewBody');
+    const summaryEl = document.getElementById('adminReportSummaryBadge');
+    if (!headEl || !bodyEl) return;
+
+    const params = this.getAdminReportFilterParams();
+    try {
+      const res = await API.getReportPreview(params);
+      const rows = res.rows || [];
+      if (summaryEl) {
+        summaryEl.style.display = 'block';
+        const extra = res.lopLateRule ? ` • LOP Rule: ${res.lopLateRule === '3_lates_half_day' ? '3 Lates = 0.5 Day' : 'Track Late Count Only'}` : '';
+        summaryEl.textContent = `Report: ${(res.reportType || 'daily').toUpperCase()} • ${rows.length} Records${res.month ? ' • Month: ' + res.month : ''}${extra}`;
+      }
+      if (rows.length === 0) {
+        headEl.innerHTML = '';
+        bodyEl.innerHTML = '<tr><td style="text-align:center; padding:16px; color:#64748B;">No records matched selected report filters.</td></tr>';
+        this.renderAnalyticsCanvas();
+        return;
+      }
+      const cols = Object.keys(rows[0]);
+      headEl.innerHTML = `<tr>${cols.map(c => `<th>${this.escapeHtml(c)}</th>`).join('')}</tr>`;
+      bodyEl.innerHTML = rows.slice(0, 120).map(r => `<tr>${cols.map(c => `<td>${this.escapeHtml(r[c] ?? '-')}</td>`).join('')}</tr>`).join('');
+
+      if (params.type === 'dept') {
+        const custom = rows.slice(0, 6).map(r => ({
+          label: String(r.Department || 'Dept').replace(/^Department of\s+/i, '').slice(0, 12),
+          val: r['Present Today'] || 0,
+          pct: parseInt(String(r['Attendance %'] || '0'), 10) || 0
+        }));
+        this.renderAnalyticsCanvas(custom);
+      } else {
+        this.renderAnalyticsCanvas();
+      }
+    } catch (err) {
+      bodyEl.innerHTML = `<tr><td style="text-align:center; color:#DC2626;">${this.escapeHtml(err.message)}</td></tr>`;
+    }
+  },
+
+  shareWhatsAppText(msg) {
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(msg).catch(() => {});
+    }
+    const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (!opened) {
+      this.showToast('Report summary copied! Open WhatsApp to paste.', 'info');
+    }
+  },
+
+  shareDailyWhatsAppReport(mode = 'daily') {
+    const faculty = this.adminCheckInsCache || [];
+    const support = this.adminSupportCheckInsCache || [];
+    const lates = this.adminLateCheckInsCache || [];
+    const dateDisp = this.adminTodayStr || new Date().toISOString().slice(0, 10);
+
+    if (mode === 'late') {
+      const lateLines = lates.length > 0
+        ? lates.map((l, i) => `${i + 1}. ${l.full_name} (${l.check_in_time_12hr || l.check_in_time}, +${l.late_minutes || 0}m)`).join('\n')
+        : 'Zero late arrivals today!';
+      this.shareWhatsAppText(`*KCAS Karur Late Check-In Report (${dateDisp})*\n${lateLines}`);
+      return;
+    }
+
+    const facPres = faculty.filter(f => Boolean(f.check_in_time)).length;
+    const facLeave = (this.adminOnLeaveListCache || []).length;
+    const facAbs = faculty.filter(f => !f.check_in_time).length - facLeave;
+    const supPres = support.filter(s => Boolean(s.check_in_time)).length;
+    const summary = `*KCAS Karur Daily Attendance (${dateDisp})*\nTeaching & HODs: ${facPres}/${faculty.length} Present | ${lates.length} Late | ${facLeave} On Leave | ${Math.max(0, facAbs)} Not Checked-In\nSupport Staff: ${supPres}/${support.length} Present`;
+    this.shareWhatsAppText(summary);
+  },
+
+  shareLeaveWhatsApp(leaveId) {
+    const l = this._leaveCache?.[leaveId];
+    if (!l) return;
+    this.shareWhatsAppText(`*KCAS Leave Update*\nStaff: ${l.staff_name}\nType: ${String(l.leave_type).toUpperCase()}\nDates: ${l.from_date} to ${l.to_date}\nStatus: ${String(l.status).toUpperCase()}`);
+  },
+
+  shareBusWhatsApp(busId) {
+    const b = this._busGpsMapById?.[busId];
+    if (!b || !b.googleMapsUrl) return;
+    this.shareWhatsAppText(`*KCAS Live Bus Status (${b.busNumber})*\nSpeed: ${Math.round(b.speed)} km/h | Distance from Campus: ${b.distanceKm ?? '?'} km\nLive Map: ${b.googleMapsUrl}`);
   }
 };
 

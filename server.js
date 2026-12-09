@@ -90,7 +90,10 @@ const OVERSIGHT_ALLOWED_ADMIN_ROUTES = new Set([
   '/api/admin/period-logs',
   '/api/admin/academic',
   '/api/admin/attendance-records',
-  '/api/admin/reports/export'
+  '/api/admin/reports/preview',
+  '/api/admin/reports/export',
+  '/api/admin/shifts',
+  '/api/admin/miss-punch'
 ]);
 
 function getIstDate(dateObj = new Date()) {
@@ -187,13 +190,218 @@ function formatTime12Hr(time24) {
   return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
 }
 
-function getLateMinutes(time24) {
+function parseHmToMins(hmStr, fallbackMins = 610) {
+  const m = String(hmStr || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return fallbackMins;
+  const h = parseInt(m[1], 10);
+  const mins = parseInt(m[2], 10);
+  if (!Number.isFinite(h) || !Number.isFinite(mins) || h < 0 || h > 23 || mins < 0 || mins > 59) return fallbackMins;
+  return h * 60 + mins;
+}
+
+function getUserShiftInfo(userId) {
+  const row = userId ? db.prepare(`
+    SELECT u.id, u.shift_id,
+           s.id as s_id, s.name as shift_name, s.code as shift_code,
+           s.start_time as shift_start, s.cutoff_time as shift_cutoff,
+           s.end_time as shift_end, s.is_night_shift
+    FROM users u
+    LEFT JOIN shifts s ON u.shift_id = s.id
+    WHERE u.id = ?
+  `).get(userId) : null;
+  if (row && row.s_id) {
+    return {
+      shiftId: row.s_id,
+      shiftName: row.shift_name,
+      shiftCode: row.shift_code,
+      startTime: row.shift_start,
+      cutoffTime: row.shift_cutoff,
+      endTime: row.shift_end,
+      isNightShift: Boolean(row.is_night_shift)
+    };
+  }
+  const defShift = db.prepare('SELECT * FROM shifts WHERE is_default = 1 ORDER BY id ASC LIMIT 1').get();
+  if (defShift) {
+    return {
+      shiftId: defShift.id,
+      shiftName: defShift.name,
+      shiftCode: defShift.code,
+      startTime: defShift.start_time,
+      cutoffTime: defShift.cutoff_time,
+      endTime: defShift.end_time,
+      isNightShift: Boolean(defShift.is_night_shift)
+    };
+  }
+  return {
+    shiftId: null,
+    shiftName: 'General College Shift',
+    shiftCode: 'GENERAL',
+    startTime: '09:50',
+    cutoffTime: '10:10',
+    endTime: '15:00',
+    isNightShift: false
+  };
+}
+
+function getLateMinutes(time24, cutoffTime = '10:10', isNightShift = false) {
   if (!time24) return 0;
   const match = String(time24).trim().match(/(\d{1,2}):(\d{2})/);
   if (!match) return 0;
-  const totalMins = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
-  const cutoffMins = 10 * 60 + 10; // Morning On-Time Window: 09:50 AM - 10:10 AM IST
+  let totalMins = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+  const cutoffMins = parseHmToMins(cutoffTime, 10 * 60 + 10);
+  if (isNightShift && cutoffMins >= 18 * 60 && totalMins < 8 * 60) {
+    totalMins += 24 * 60;
+  }
   return totalMins > cutoffMins ? totalMins - cutoffMins : 0;
+}
+
+function calculateWorkingHours(inTime24, outTime24) {
+  const inMatch = String(inTime24 || '').trim().match(/(\d{1,2}):(\d{2})/);
+  const outMatch = String(outTime24 || '').trim().match(/(\d{1,2}):(\d{2})/);
+  if (!inMatch || !outMatch) return 0;
+  const inMins = parseInt(inMatch[1], 10) * 60 + parseInt(inMatch[2], 10);
+  let outMins = parseInt(outMatch[1], 10) * 60 + parseInt(outMatch[2], 10);
+  if (outMins < inMins) outMins += 24 * 60; // Overnight Watchman shift wrap
+  return Math.max(0, Math.round(((outMins - inMins) / 60) * 100) / 100);
+}
+
+function getHolidaysMap(startDate, endDate) {
+  const rows = db.prepare('SELECT * FROM holidays WHERE date BETWEEN ? AND ? ORDER BY date ASC').all(startDate, endDate);
+  const offMap = new Map();
+  const workingSatMap = new Map();
+  for (const h of rows) {
+    if (h.holiday_type === 'working_saturday') workingSatMap.set(h.date, h);
+    else offMap.set(h.date, h);
+  }
+  return { offMap, workingSatMap, rows };
+}
+
+function computeMonthlyPayrollRows({ month, departmentId = '', roleFilter = '', lopLateRule = 'track_only' }) {
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || '').trim()) ? String(month).trim() : getIstDate().slice(0, 7);
+  const [yNum, mNum] = cleanMonth.split('-').map(Number);
+  const daysInMonth = new Date(yNum, mNum, 0).getDate();
+  const todayStr = getIstDate();
+  const curMonth = todayStr.slice(0, 7);
+  let lastCountedDay = daysInMonth;
+  if (cleanMonth === curMonth) lastCountedDay = Math.min(daysInMonth, parseInt(todayStr.slice(8, 10), 10));
+  else if (cleanMonth > curMonth) lastCountedDay = 0;
+
+  const startDate = `${cleanMonth}-01`;
+  const endDate = `${cleanMonth}-${String(daysInMonth).padStart(2, '0')}`;
+  const { offMap } = getHolidaysMap(startDate, endDate);
+
+  let userSql = `
+    SELECT u.id, u.username, u.full_name, u.role, u.designation, u.department_id,
+           d.name as department_name, sh.name as shift_name
+    FROM users u
+    LEFT JOIN departments d ON u.department_id = d.id
+    LEFT JOIN shifts sh ON u.shift_id = sh.id
+    WHERE u.role != 'admin' AND u.role != 'student' AND u.is_active = 1
+  `;
+  const uParams = [];
+  if (departmentId) {
+    userSql += ' AND u.department_id = ?';
+    uParams.push(parseInt(departmentId, 10));
+  }
+  if (roleFilter === 'teaching') {
+    userSql += " AND u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal')";
+  } else if (roleFilter === 'support') {
+    userSql += " AND u.role IN ('office_staff', 'lab_staff', 'watchman')";
+  } else if (roleFilter && DAILY_CHECKIN_ROLES.includes(roleFilter)) {
+    userSql += ' AND u.role = ?';
+    uParams.push(roleFilter);
+  }
+  userSql += ' ORDER BY u.role ASC, u.full_name ASC';
+  const users = db.prepare(userSql).all(...uParams);
+
+  const attRows = db.prepare(`
+    SELECT staff_id, date, check_in_time, check_out_time, status, working_hours
+    FROM staff_attendance
+    WHERE date LIKE ?
+  `).all(`${cleanMonth}%`);
+  const attByStaff = new Map();
+  for (const a of attRows) {
+    if (!attByStaff.has(a.staff_id)) attByStaff.set(a.staff_id, new Map());
+    attByStaff.get(a.staff_id).set(a.date, a);
+  }
+
+  const leaveRows = db.prepare(`
+    SELECT staff_id, leave_type, from_date, to_date
+    FROM leave_requests
+    WHERE status = 'approved' AND from_date <= ? AND to_date >= ?
+  `).all(endDate, startDate);
+  const leavesByStaff = new Map();
+  for (const l of leaveRows) {
+    if (!leavesByStaff.has(l.staff_id)) leavesByStaff.set(l.staff_id, []);
+    leavesByStaff.get(l.staff_id).push(l);
+  }
+
+  const rows = users.map(u => {
+    const uAtt = attByStaff.get(u.id) || new Map();
+    const uLeaves = leavesByStaff.get(u.id) || [];
+    let workingDays = 0, presentDays = 0, onTimeDays = 0, lateCount = 0;
+    let paidLeaveDays = 0, approvedLopDays = 0, absentDays = 0, holidayCount = 0;
+    let totalHours = 0;
+
+    for (let d = 1; d <= lastCountedDay; d++) {
+      const curDate = `${cleanMonth}-${String(d).padStart(2, '0')}`;
+      const dow = new Date(yNum, mNum - 1, d).getDay();
+      if (dow === 0 || offMap.has(curDate)) {
+        holidayCount++;
+        continue;
+      }
+      workingDays++;
+      const att = uAtt.get(curDate);
+      if (att && att.check_in_time) {
+        presentDays++;
+        totalHours += Number(att.working_hours || 0);
+        if (att.status === 'late') lateCount++;
+        else onTimeDays++;
+      } else {
+        const activeLeave = uLeaves.find(l => curDate >= l.from_date && curDate <= l.to_date);
+        if (activeLeave) {
+          if (activeLeave.leave_type === 'loss_of_pay') approvedLopDays++;
+          else paidLeaveDays++;
+        } else if (curDate < todayStr) {
+          absentDays++;
+        }
+      }
+    }
+
+    const latePenaltyDays = lopLateRule === '3_lates_half_day' ? (Math.floor(lateCount / 3) * 0.5) : 0;
+    const lopDays = Math.round((approvedLopDays + absentDays + latePenaltyDays) * 100) / 100;
+    const payableDays = Math.max(0, Math.round((workingDays - lopDays) * 100) / 100);
+
+    return {
+      staffId: u.id,
+      username: u.username,
+      fullName: u.full_name,
+      role: u.role,
+      designation: u.designation || u.role,
+      departmentName: u.department_name || (NON_TEACHING_ROLES.includes(u.role) ? 'Campus Support' : '-'),
+      shiftName: u.shift_name || 'General College Shift',
+      workingDays,
+      presentDays,
+      onTimeDays,
+      lateCount,
+      paidLeaveDays,
+      approvedLopDays,
+      absentDays,
+      holidayCount,
+      latePenaltyDays,
+      lopDays,
+      payableDays,
+      totalHours: Math.round(totalHours * 100) / 100
+    };
+  });
+
+  return {
+    month: cleanMonth,
+    daysInMonth,
+    elapsedDays: lastCountedDay,
+    lopLateRule,
+    rows
+  };
 }
 
 // Helper: Sign dynamic QR Token
@@ -481,10 +689,60 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.2.16', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.3.0', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
+      if (pathname === '/api/auth/forgot-password-request' && req.method === 'POST') {
+        const rateCheck = checkRateLimit(clientIp);
+        if (!rateCheck.allowed) {
+          return sendError(res, 429, `Too many requests. Please try again in ${rateCheck.remainingSecs} seconds.`);
+        }
+        const body = await parseJsonBody(req);
+        const username = typeof body?.username === 'string' ? body.username.trim() : '';
+        const phone = typeof body?.phone === 'string' ? body.phone.trim() : '';
+        const note = typeof body?.note === 'string' ? body.note.trim() : '';
+        if (!username) {
+          return sendError(res, 400, 'Please enter your Staff ID / Username.');
+        }
+        const target = db.prepare(`
+          SELECT id, username, full_name, role, phone, is_active
+          FROM users
+          WHERE lower(username) = lower(?)
+        `).get(username);
+
+        if (target && target.is_active && target.role !== 'admin' && target.role !== 'student') {
+          const existingPending = db.prepare(`
+            SELECT id FROM password_reset_requests
+            WHERE user_id = ? AND status = 'pending'
+            ORDER BY id DESC LIMIT 1
+          `).get(target.id);
+          if (!existingPending) {
+            db.prepare(`
+              INSERT INTO password_reset_requests (user_id, username, full_name, role, phone, note, status)
+              VALUES (?, ?, ?, ?, ?, ?, 'pending')
+            `).run(target.id, target.username, target.full_name, normalizeUserRole(target.role), phone || target.phone || null, note || null);
+          } else {
+            db.prepare(`
+              UPDATE password_reset_requests SET phone = COALESCE(NULLIF(?, ''), phone), note = COALESCE(NULLIF(?, ''), note), created_at = datetime('now', 'localtime')
+              WHERE id = ?
+            `).run(phone, note, existingPending.id);
+          }
+          try {
+            db.prepare(`
+              INSERT INTO notifications (target_role, title, message, type)
+              VALUES ('admin', 'Password Reset Request', ?, 'security')
+            `).run(`${target.full_name} (${target.username} • ${normalizeUserRole(target.role).replace(/_/g, ' ').toUpperCase()}) requested a password reset.`);
+          } catch {}
+          logAudit(target.id, target.username, 'FORGOT_PASSWORD_REQUEST', 'users', target.id, `Password reset request submitted${phone ? ' (Phone: ' + phone + ')' : ''}`, clientIp);
+        }
+
+        return sendJson(res, 200, {
+          success: true,
+          message: 'If your Staff ID matches an active KCAS account, your password reset request has been sent to the Master Administrator.'
+        });
+      }
+
       if (pathname === '/api/auth/login' && req.method === 'POST') {
         const rateCheck = checkRateLimit(clientIp);
         if (!rateCheck.allowed) {
@@ -763,6 +1021,7 @@ const server = http.createServer(async (req, res) => {
           const totalDaysPassed = Math.max(1, parseInt(today.substring(8, 10), 10));
           const monthPercentage = Math.round((monthPresent / totalDaysPassed) * 100);
 
+          const userShift = getUserShiftInfo(auth.id);
           // Recent 7 days attendance
           const recentHistory = db.prepare(`
             SELECT * FROM staff_attendance
@@ -770,21 +1029,52 @@ const server = http.createServer(async (req, res) => {
             ORDER BY date DESC LIMIT 7
           `).all(auth.id).map(r => ({
             ...r,
-            late_minutes: r.status === 'late' ? getLateMinutes(r.check_in_time) : 0,
+            late_minutes: r.status === 'late' ? getLateMinutes(r.check_in_time, userShift.cutoffTime, userShift.isNightShift) : 0,
             check_in_time_12hr: r.check_in_time ? formatTime12Hr(r.check_in_time) : null
           }));
 
           if (todayAttendance) {
-            todayAttendance.late_minutes = todayAttendance.status === 'late' ? getLateMinutes(todayAttendance.check_in_time) : 0;
+            todayAttendance.late_minutes = todayAttendance.status === 'late'
+              ? getLateMinutes(todayAttendance.check_in_time, userShift.cutoffTime, userShift.isNightShift)
+              : 0;
             todayAttendance.check_in_time_12hr = todayAttendance.check_in_time ? formatTime12Hr(todayAttendance.check_in_time) : null;
+            todayAttendance.shift_name = userShift.shiftName;
+            todayAttendance.shift_cutoff = userShift.cutoffTime;
+            todayAttendance.shift_start = userShift.startTime;
           }
 
+          const { rows: upcomingHolidays } = getHolidaysMap(today, '2099-12-31');
+          const todayHoliday = upcomingHolidays.find(h => h.date === today && h.holiday_type !== 'working_saturday') || null;
+          const myMissPunchRequests = db.prepare(`
+            SELECT * FROM staff_attendance_corrections
+            WHERE staff_id = ?
+            ORDER BY id DESC LIMIT 10
+          `).all(auth.id);
+
           const isNonTeaching = NON_TEACHING_ROLES.includes(auth.role);
+          const mySubstitutions = isNonTeaching ? [] : db.prepare(`
+            SELECT ps.*, ou.full_name as original_staff_name, su.full_name as substitute_staff_name,
+                   c.name as class_name, d.name as department_name
+            FROM period_substitutions ps
+            JOIN users ou ON ps.original_staff_id = ou.id
+            JOIN users su ON ps.substitute_staff_id = su.id
+            LEFT JOIN classes c ON ps.class_id = c.id
+            LEFT JOIN departments d ON ps.department_id = d.id
+            WHERE (ps.substitute_staff_id = ? OR ps.original_staff_id = ?) AND ps.date >= ?
+            ORDER BY ps.date ASC, ps.period_number ASC LIMIT 12
+          `).all(auth.id, auth.id, today);
+
+          const todayVisitorsInsideCount = auth.role === 'watchman'
+            ? (db.prepare("SELECT COUNT(*) as count FROM gate_visitor_logs WHERE date = ? AND status = 'inside'").get(today)?.count || 0)
+            : 0;
 
           return sendJson(res, 200, {
             success: true,
             today,
-            user: staffUserRow || auth,
+            user: { ...(staffUserRow || auth), shift_id: userShift.shiftId, shift_name: userShift.shiftName },
+            shift: userShift,
+            todayHoliday,
+            upcomingHolidays: upcomingHolidays.slice(0, 8),
             isNonTeaching,
             todayAttendance: todayAttendance || null,
             today_check_in: todayAttendance || null,
@@ -793,6 +1083,9 @@ const server = http.createServer(async (req, res) => {
             subjects: isNonTeaching ? [] : subjects,
             myTodayLogs: isNonTeaching ? [] : myTodayLogs,
             todayCompletedCount: isNonTeaching ? 0 : myTodayLogs.length,
+            myMissPunchRequests,
+            mySubstitutions,
+            todayVisitorsInsideCount,
             leaveBalance,
             leave_balances: leaveBalance,
             activeLeaveToday: activeLeaveToday || null,
@@ -1008,10 +1301,13 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 403, `Campus boundary verification failed: You are ${dist}m away from KCAS Palayam Road campus (Allowed: ${maxRadius}m). Physical presence inside campus is required.`);
           }
 
-          // Morning Check-in Window: 09:50 AM - 10:10 AM IST (after 10:10 AM marked Late with exact timing)
-          const lateMinutes = getLateMinutes(time);
+          // Shift-aware On-Time Check-in Cutoff (defaults to Campus General Shift 09:50 AM - 10:10 AM IST)
+          const userShift = getUserShiftInfo(auth.id);
+          const lateMinutes = getLateMinutes(time, userShift.cutoffTime, userShift.isNightShift);
           const status = lateMinutes > 0 ? 'late' : 'on_time';
           const timeDisplay = formatTime12Hr(time);
+          const shiftStartDisp = formatTime12Hr(userShift.startTime);
+          const shiftCutoffDisp = formatTime12Hr(userShift.cutoffTime);
 
           const existing = db.prepare('SELECT * FROM staff_attendance WHERE staff_id = ? AND date = ?').get(auth.id, today);
           if (existing && existing.check_in_time) {
@@ -1025,8 +1321,8 @@ const server = http.createServer(async (req, res) => {
           }
 
           const checkInNote = status === 'late'
-            ? `Late check-in at ${timeDisplay} (+${lateMinutes} mins past 10:10 AM cutoff)`
-            : `Morning check-in at ${timeDisplay} (On-Time within 09:50 AM - 10:10 AM window)`;
+            ? `Late check-in at ${timeDisplay} (+${lateMinutes} mins past ${shiftCutoffDisp} cutoff • ${userShift.shiftName})`
+            : `Check-in at ${timeDisplay} (On-Time within ${shiftStartDisp} - ${shiftCutoffDisp} • ${userShift.shiftName})`;
 
           if (existing) {
             db.prepare(`
@@ -1052,7 +1348,7 @@ const server = http.createServer(async (req, res) => {
               auth.role || 'staff',
               status === 'late' ? 'Late Attendance Check-In Recorded' : 'Attendance Check-In Successful',
               status === 'late'
-                ? `Late check-in recorded at ${timeDisplay} (+${lateMinutes} mins after 10:10 AM). GPS & Face verified.`
+                ? `Late check-in recorded at ${timeDisplay} (+${lateMinutes} mins after ${shiftCutoffDisp}). GPS & Face verified.`
                 : `Check-in recorded at ${timeDisplay} inside KCAS campus (On-Time). GPS & Face verified.`
             );
           } catch (e) {}
@@ -1062,12 +1358,13 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, {
             success: true,
             message: status === 'late'
-              ? `Biometric Face Verified! Late Check-In recorded at ${timeDisplay} (${lateMinutes} mins late after 10:10 AM)`
-              : `Biometric Face Verified! Morning Check-In recorded at ${timeDisplay} (On-Time)`,
+              ? `Biometric Face Verified! Late Check-In recorded at ${timeDisplay} (${lateMinutes} mins late after ${shiftCutoffDisp})`
+              : `Biometric Face Verified! Check-In recorded at ${timeDisplay} (On-Time)`,
             checkInTime: time,
             checkInTimeDisplay: timeDisplay,
             status,
             lateMinutes,
+            shift: userShift,
             distanceMeters: dist
           });
         }
@@ -1109,16 +1406,8 @@ const server = http.createServer(async (req, res) => {
             return sendError(res, 403, `Campus boundary verification failed: You are ${dist}m away from KCAS Palayam Road campus (Allowed: ${maxRadius}m). Physical presence inside campus is required.`);
           }
 
-          // Calculate working hours
-          let workingHours = 0;
-          try {
-            const [inH, inM] = existing.check_in_time.split(':').map(Number);
-            const [outH, outM] = time.split(':').map(Number);
-            const diffMinutes = (outH * 60 + outM) - (inH * 60 + inM);
-            workingHours = Math.max(0, Math.round((diffMinutes / 60) * 10) / 10);
-          } catch (e) {
-            workingHours = 0;
-          }
+          // Calculate working hours (supports overnight Watchman shifts)
+          const workingHours = calculateWorkingHours(existing.check_in_time, time);
 
           const staffUser = db.prepare('SELECT id, full_name, photo_url FROM users WHERE id = ?').get(auth.id);
           if (staffUser && !staffUser.photo_url) {
@@ -1191,13 +1480,75 @@ const server = http.createServer(async (req, res) => {
         // Staff Monthly Attendance History
         if (pathname === '/api/staff/attendance-history' && req.method === 'GET') {
           const month = parsedUrl.searchParams.get('month') || new Date().toISOString().substring(0, 7);
+          const userShift = getUserShiftInfo(auth.id);
           const records = db.prepare(`
             SELECT * FROM staff_attendance
             WHERE staff_id = ? AND date LIKE ?
             ORDER BY date DESC
-          `).all(auth.id, `${month}%`);
+          `).all(auth.id, `${month}%`).map(r => ({
+            ...r,
+            late_minutes: r.status === 'late' ? getLateMinutes(r.check_in_time, userShift.cutoffTime, userShift.isNightShift) : 0,
+            check_in_time_12hr: r.check_in_time ? formatTime12Hr(r.check_in_time) : null
+          }));
 
           return sendJson(res, 200, { success: true, month, records });
+        }
+
+        // Miss-Punch Correction Requests (Submitted by any active daily biometric staff/HOD/VP/Principal; Approved by Admin)
+        if (pathname === '/api/staff/miss-punch' && req.method === 'GET') {
+          const list = db.prepare(`
+            SELECT * FROM staff_attendance_corrections
+            WHERE staff_id = ?
+            ORDER BY id DESC LIMIT 30
+          `).all(auth.id);
+          return sendJson(res, 200, { success: true, requests: list });
+        }
+
+        if (pathname === '/api/staff/miss-punch' && req.method === 'POST') {
+          if (auth.role === 'admin') {
+            return sendError(res, 400, 'Master Administrator does not submit miss-punch correction requests here.');
+          }
+          const body = await parseJsonBody(req);
+          const attendanceDate = typeof body.attendanceDate === 'string' ? body.attendanceDate.trim() : '';
+          const requestType = typeof body.requestType === 'string' ? body.requestType.trim() : '';
+          const requestedCheckIn = typeof body.requestedCheckIn === 'string' ? body.requestedCheckIn.trim() : null;
+          const requestedCheckOut = typeof body.requestedCheckOut === 'string' ? body.requestedCheckOut.trim() : null;
+          const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(attendanceDate)) {
+            return sendError(res, 400, 'Please select a valid Attendance Date (YYYY-MM-DD).');
+          }
+          if (!['missed_check_in', 'missed_check_out', 'both', 'gps_issue'].includes(requestType)) {
+            return sendError(res, 400, 'Please select a valid Miss-Punch type.');
+          }
+          if (!reason) {
+            return sendError(res, 400, 'Please enter a valid reason for Miss-Punch correction.');
+          }
+          if ((requestType === 'missed_check_in' || requestType === 'both' || requestType === 'gps_issue') && !/^\d{2}:\d{2}$/.test(requestedCheckIn || '')) {
+            return sendError(res, 400, 'Please enter valid Check-In time (HH:MM).');
+          }
+          if ((requestType === 'missed_check_out' || requestType === 'both') && !/^\d{2}:\d{2}$/.test(requestedCheckOut || '')) {
+            return sendError(res, 400, 'Please enter valid Check-Out time (HH:MM).');
+          }
+
+          const ins = db.prepare(`
+            INSERT INTO staff_attendance_corrections (staff_id, attendance_date, request_type, requested_check_in, requested_check_out, reason, status)
+            VALUES (?, ?, ?, ?, ?, ?, 'pending')
+          `).run(auth.id, attendanceDate, requestType, requestedCheckIn || null, requestedCheckOut || null, reason);
+
+          try {
+            db.prepare(`
+              INSERT INTO notifications (target_role, title, message, type)
+              VALUES ('admin', 'New Miss-Punch Correction Request', ?, 'attendance')
+            `).run(`${auth.name} (${(auth.role || 'staff').replace(/_/g, ' ').toUpperCase()}) submitted a ${requestType.replace(/_/g, ' ')} request for ${attendanceDate}.`);
+          } catch {}
+
+          logAudit(auth.id, auth.username, 'MISS_PUNCH_REQUEST', 'staff_attendance_corrections', Number(ins.lastInsertRowid), `Requested ${requestType} for ${attendanceDate}`, clientIp);
+          return sendJson(res, 201, {
+            success: true,
+            id: Number(ins.lastInsertRowid),
+            message: 'Miss-Punch correction request submitted for Master Administrator approval.'
+          });
         }
 
         // Guard: Non-teaching roles (Office Staff, Lab Staff, Watchman) do not teach classes or manage sessions/corrections
@@ -1701,6 +2052,19 @@ const server = http.createServer(async (req, res) => {
             working_now: currentlyWorking
           };
 
+          const { offMap: hodOffMap, workingSatMap: hodWsMap } = getHolidaysMap(today, today);
+          const todayHoliday = hodOffMap.get(today) || hodWsMap.get(today) || null;
+          const todaySubstitutions = db.prepare(`
+            SELECT ps.*, ou.full_name as original_staff_name, su.full_name as substitute_staff_name,
+                   c.name as class_name
+            FROM period_substitutions ps
+            JOIN users ou ON ps.original_staff_id = ou.id
+            JOIN users su ON ps.substitute_staff_id = su.id
+            LEFT JOIN classes c ON ps.class_id = c.id
+            WHERE (ps.department_id = ? OR ou.department_id = ?) AND ps.date = ?
+            ORDER BY ps.period_number ASC, ps.id DESC
+          `).all(dept.id, dept.id, today);
+
           return sendJson(res, 200, {
             success: true,
             hod: hodUserRow || auth,
@@ -1717,7 +2081,9 @@ const server = http.createServer(async (req, res) => {
             deptLeaves,
             monthlyReport,
             monthly_report: monthlyReport,
-            activeLeaves
+            activeLeaves,
+            todayHoliday,
+            todaySubstitutions
           });
         }
 
@@ -1988,12 +2354,9 @@ const server = http.createServer(async (req, res) => {
             AND (from_date <= ? AND to_date >= ?)
         `).all(targetStaffId, endDate, startDate);
 
-        // Get holidays
-        const holidays = db.prepare('SELECT * FROM holidays WHERE date BETWEEN ? AND ?').all(startDate, endDate);
-        const holidayMap = new Map();
-        for (const h of holidays) {
-          holidayMap.set(h.date, h.title);
-        }
+        // Get holidays (excluding declared working saturdays)
+        const targetShift = getUserShiftInfo(targetStaffId);
+        const { offMap: holidayMap, workingSatMap } = getHolidaysMap(startDate, endDate);
 
         const calendarDays = [];
         const todayStr = getIstDate();
@@ -2015,11 +2378,11 @@ const server = http.createServer(async (req, res) => {
             holidayCount++;
           } else if (holidayMap.has(curDate)) {
             status = 'holiday';
-            label = holidayMap.get(curDate);
+            label = holidayMap.get(curDate).title;
             holidayCount++;
           } else if (recordMap.has(curDate)) {
             const rec = recordMap.get(curDate);
-            const lateMins = rec.status === 'late' ? getLateMinutes(rec.check_in_time) : 0;
+            const lateMins = rec.status === 'late' ? getLateMinutes(rec.check_in_time, targetShift.cutoffTime, targetShift.isNightShift) : 0;
             const timeDisp = rec.check_in_time ? formatTime12Hr(rec.check_in_time) : '';
             if (rec.status === 'late') {
               status = 'late';
@@ -2044,7 +2407,7 @@ const server = http.createServer(async (req, res) => {
               absentCount++;
             } else if (curDate === todayStr) {
               status = 'pending';
-              label = 'Not Checked In Yet';
+              label = workingSatMap.has(curDate) ? `Not Checked In (${workingSatMap.get(curDate).title})` : 'Not Checked In Yet';
             }
           }
 
@@ -2074,6 +2437,256 @@ const server = http.createServer(async (req, res) => {
           calendarDays,
           calendar: calendarDays
         });
+      }
+
+      // -----------------------------------------------------------
+      // HOLIDAYS READ ROUTE (ALL AUTHENTICATED ROLES)
+      // -----------------------------------------------------------
+      if (pathname === '/api/holidays' && req.method === 'GET') {
+        const auth = getAuthUser(req);
+        if (!auth) return sendError(res, 401, 'Unauthorized');
+        const holidays = db.prepare('SELECT * FROM holidays ORDER BY date ASC').all();
+        return sendJson(res, 200, { success: true, holidays });
+      }
+
+      // -----------------------------------------------------------
+      // CHECK-IN SELFIE & GPS PROOF ROUTE (OVERSIGHT + DEPT HOD)
+      // -----------------------------------------------------------
+      if (pathname.match(/^\/api\/attendance\/proof\/(\d+)$/) && req.method === 'GET') {
+        const auth = requireRoleAuth(
+          req,
+          res,
+          [...OVERSIGHT_ROLES, 'hod'],
+          'Forbidden: Oversight or HOD privileges required to view attendance verification proofs'
+        );
+        if (!auth) return;
+
+        const targetId = parseInt(pathname.match(/^\/api\/attendance\/proof\/(\d+)$/)[1], 10);
+        const date = parsedUrl.searchParams.get('date') || getIstDate();
+        const userRow = db.prepare(`
+          SELECT u.id, u.username, u.full_name, u.role, u.designation, u.department_id,
+                 u.photo_url as profile_photo, d.name as department_name
+          FROM users u
+          LEFT JOIN departments d ON u.department_id = d.id
+          WHERE u.id = ?
+        `).get(targetId);
+
+        if (!userRow) return sendError(res, 404, 'Staff account not found');
+        if (auth.role === 'hod' && auth.deptId && userRow.department_id !== auth.deptId) {
+          return sendError(res, 403, 'Forbidden: HOD can view proofs only for faculty in their department');
+        }
+
+        const attRow = db.prepare('SELECT * FROM staff_attendance WHERE staff_id = ? AND date = ?').get(targetId, date) || null;
+        const shiftInfo = getUserShiftInfo(targetId);
+        const settings = getSettings();
+        const campusLat = parseFloat(settings.campus_latitude || '10.730227');
+        const campusLng = parseFloat(settings.campus_longitude || '78.222307');
+
+        const checkInDist = (attRow && attRow.check_in_lat != null && attRow.check_in_lng != null)
+          ? getDistanceInMeters(attRow.check_in_lat, attRow.check_in_lng, campusLat, campusLng)
+          : null;
+        const checkOutDist = (attRow && attRow.check_out_lat != null && attRow.check_out_lng != null)
+          ? getDistanceInMeters(attRow.check_out_lat, attRow.check_out_lng, campusLat, campusLng)
+          : null;
+
+        return sendJson(res, 200, {
+          success: true,
+          date,
+          user: { ...userRow, role: normalizeUserRole(userRow.role), shiftName: shiftInfo.shiftName },
+          shift: shiftInfo,
+          attendance: attRow ? {
+            ...attRow,
+            check_in_time_12hr: attRow.check_in_time ? formatTime12Hr(attRow.check_in_time) : null,
+            check_out_time_12hr: attRow.check_out_time ? formatTime12Hr(attRow.check_out_time) : null,
+            late_minutes: attRow.status === 'late' ? getLateMinutes(attRow.check_in_time, shiftInfo.cutoffTime, shiftInfo.isNightShift) : 0,
+            check_in_distance_m: checkInDist,
+            check_out_distance_m: checkOutDist
+          } : null
+        });
+      }
+
+      // -----------------------------------------------------------
+      // WATCHMAN GATE VISITOR & VEHICLE LOG ROUTES
+      // -----------------------------------------------------------
+      if (pathname.startsWith('/api/gate/visitors')) {
+        const auth = requireRoleAuth(
+          req,
+          res,
+          ['watchman', ...OVERSIGHT_ROLES],
+          'Forbidden: Watchman or Administration privileges required'
+        );
+        if (!auth) return;
+
+        if (pathname === '/api/gate/visitors' && req.method === 'GET') {
+          const date = parsedUrl.searchParams.get('date') || getIstDate();
+          const statusFilter = parsedUrl.searchParams.get('status');
+          let q = 'SELECT * FROM gate_visitor_logs WHERE date = ?';
+          const params = [date];
+          if (statusFilter && ['inside', 'exited'].includes(statusFilter)) {
+            q += ' AND status = ?';
+            params.push(statusFilter);
+          }
+          q += ' ORDER BY id DESC';
+          const visitors = db.prepare(q).all(...params);
+          const insideCount = visitors.filter(v => v.status === 'inside').length;
+          return sendJson(res, 200, { success: true, date, visitors, insideCount, canEdit: auth.role === 'watchman' || auth.role === 'admin' });
+        }
+
+        if (pathname === '/api/gate/visitors' && req.method === 'POST') {
+          if (auth.role !== 'watchman' && auth.role !== 'admin') {
+            return sendError(res, 403, 'Forbidden: Only Watchman or Master Administrator can log new gate entries');
+          }
+          const body = await parseJsonBody(req);
+          const visitorName = typeof body.visitorName === 'string' ? body.visitorName.trim() : '';
+          const visitorPhone = typeof body.visitorPhone === 'string' ? (body.visitorPhone.trim() || null) : null;
+          const vehicleNumber = typeof body.vehicleNumber === 'string' ? (body.vehicleNumber.trim().toUpperCase() || null) : null;
+          const purpose = typeof body.purpose === 'string' ? body.purpose.trim() : '';
+          const personToMeet = typeof body.personToMeet === 'string' ? (body.personToMeet.trim() || null) : null;
+          const notes = typeof body.notes === 'string' ? (body.notes.trim() || null) : null;
+          const visitorPhoto = typeof body.visitorPhoto === 'string' && body.visitorPhoto.trim() ? body.visitorPhoto : null;
+
+          if (!visitorName || !purpose) {
+            return sendError(res, 400, 'Visitor Name and Purpose are required');
+          }
+
+          const today = getIstDate();
+          const nowTime = getIstTime24();
+          const ins = db.prepare(`
+            INSERT INTO gate_visitor_logs (watchman_id, watchman_name, visitor_name, visitor_phone, vehicle_number, purpose, person_to_meet, visitor_photo, check_in_time, date, status, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inside', ?)
+          `).run(auth.id, auth.name || auth.username, visitorName, visitorPhone, vehicleNumber, purpose, personToMeet, visitorPhoto, nowTime, today, notes);
+
+          logAudit(auth.id, auth.username, 'GATE_VISITOR_ENTRY', 'gate_visitor_logs', Number(ins.lastInsertRowid), `Gate Entry: ${visitorName} (${purpose})`, clientIp);
+          return sendJson(res, 201, {
+            success: true,
+            id: Number(ins.lastInsertRowid),
+            message: `Visitor '${visitorName}' checked in at campus gate (${formatTime12Hr(nowTime)}).`
+          });
+        }
+
+        const outMatch = pathname.match(/^\/api\/gate\/visitors\/(\d+)\/checkout$/);
+        if (outMatch && req.method === 'PUT') {
+          if (auth.role !== 'watchman' && auth.role !== 'admin') {
+            return sendError(res, 403, 'Forbidden: Only Watchman or Master Administrator can mark visitor exit');
+          }
+          const logId = parseInt(outMatch[1], 10);
+          const row = db.prepare('SELECT * FROM gate_visitor_logs WHERE id = ?').get(logId);
+          if (!row) return sendError(res, 404, 'Visitor log not found');
+          if (row.status === 'exited') return sendError(res, 400, 'Visitor has already been marked exited');
+
+          const nowTime = getIstTime24();
+          db.prepare("UPDATE gate_visitor_logs SET check_out_time = ?, status = 'exited' WHERE id = ?").run(nowTime, logId);
+          logAudit(auth.id, auth.username, 'GATE_VISITOR_EXIT', 'gate_visitor_logs', logId, `Gate Exit: ${row.visitor_name}`, clientIp);
+          return sendJson(res, 200, { success: true, message: `Marked '${row.visitor_name}' exited at ${formatTime12Hr(nowTime)}.` });
+        }
+      }
+
+      // -----------------------------------------------------------
+      // SUBSTITUTE / PROXY PERIOD ALLOCATION ROUTES
+      // -----------------------------------------------------------
+      if (pathname.startsWith('/api/substitutions')) {
+        const auth = requireRoleAuth(
+          req,
+          res,
+          [...TEACHING_ROLES, 'admin'],
+          'Forbidden: Faculty, HOD, or Administration access required'
+        );
+        if (!auth) return;
+
+        if (pathname === '/api/substitutions' && req.method === 'GET') {
+          const date = parsedUrl.searchParams.get('date') || getIstDate();
+          let sql = `
+            SELECT ps.*, ou.full_name as original_staff_name, ou.username as original_staff_username,
+                   su.full_name as substitute_staff_name, su.username as substitute_staff_username,
+                   d.name as department_name, c.name as class_name
+            FROM period_substitutions ps
+            JOIN users ou ON ps.original_staff_id = ou.id
+            JOIN users su ON ps.substitute_staff_id = su.id
+            LEFT JOIN departments d ON ps.department_id = d.id
+            LEFT JOIN classes c ON ps.class_id = c.id
+            WHERE ps.date = ?
+          `;
+          const params = [date];
+          if (auth.role === 'hod' && auth.deptId) {
+            sql += ' AND (ps.department_id = ? OR ou.department_id = ?)';
+            params.push(auth.deptId, auth.deptId);
+          } else if (FACULTY_ROLES.includes(auth.role)) {
+            sql += ' AND (ps.substitute_staff_id = ? OR ps.original_staff_id = ?)';
+            params.push(auth.id, auth.id);
+          }
+          sql += ' ORDER BY ps.period_number ASC, ps.id DESC';
+          const substitutions = db.prepare(sql).all(...params);
+          return sendJson(res, 200, { success: true, date, substitutions, canManage: auth.role === 'admin' || auth.role === 'hod' });
+        }
+
+        if (pathname === '/api/substitutions' && req.method === 'POST') {
+          if (auth.role !== 'admin' && auth.role !== 'hod') {
+            return sendError(res, 403, 'Forbidden: Only Master Administrator or Department HOD can assign Substitute / Proxy periods');
+          }
+          const body = await parseJsonBody(req);
+          const date = typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim()) ? body.date.trim() : getIstDate();
+          const originalStaffId = parseInt(body.originalStaffId, 10);
+          const substituteStaffId = parseInt(body.substituteStaffId, 10);
+          const periodNumber = parseInt(body.periodNumber || '1', 10);
+          const classId = body.classId ? parseInt(body.classId, 10) : null;
+          const leaveRequestId = body.leaveRequestId ? parseInt(body.leaveRequestId, 10) : null;
+          const subjectName = typeof body.subjectName === 'string' ? body.subjectName.trim() : '';
+          const notes = typeof body.notes === 'string' ? (body.notes.trim() || null) : null;
+
+          if (!originalStaffId || !substituteStaffId || !subjectName) {
+            return sendError(res, 400, 'Absent Faculty, Substitute Faculty, and Subject Name are required');
+          }
+          if (originalStaffId === substituteStaffId) {
+            return sendError(res, 400, 'Substitute faculty must be different from the faculty member on leave');
+          }
+          if (!Number.isInteger(periodNumber) || periodNumber < 1 || periodNumber > 5) {
+            return sendError(res, 400, 'Period number must be between 1 and 5');
+          }
+
+          const origUser = db.prepare('SELECT id, full_name, department_id FROM users WHERE id = ? AND is_active = 1').get(originalStaffId);
+          const subUser = db.prepare('SELECT id, full_name, department_id FROM users WHERE id = ? AND is_active = 1').get(substituteStaffId);
+          if (!origUser || !subUser) {
+            return sendError(res, 404, 'Selected faculty account not found');
+          }
+          if (auth.role === 'hod' && auth.deptId && origUser.department_id !== auth.deptId) {
+            return sendError(res, 403, 'HOD can assign proxy periods only for their department faculty');
+          }
+
+          const deptId = origUser.department_id || subUser.department_id || null;
+          const ins = db.prepare(`
+            INSERT INTO period_substitutions (leave_request_id, date, department_id, class_id, period_number, subject_name, original_staff_id, substitute_staff_id, assigned_by, assigned_by_name, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(leaveRequestId, date, deptId, classId, periodNumber, subjectName, originalStaffId, substituteStaffId, auth.id, auth.name || auth.username, notes);
+
+          try {
+            db.prepare(`
+              INSERT INTO notifications (user_id, target_role, title, message, type)
+              VALUES (?, 'staff', 'Substitute Period Duty Assigned', ?, 'duty')
+            `).run(substituteStaffId, `Assigned Period ${periodNumber} (${subjectName}) on ${date} substituting for ${origUser.full_name}.`);
+          } catch {}
+
+          logAudit(auth.id, auth.username, 'ASSIGN_SUBSTITUTE', 'period_substitutions', Number(ins.lastInsertRowid), `Assigned ${subUser.full_name} for ${origUser.full_name} (Period ${periodNumber}, ${date})`, clientIp);
+          return sendJson(res, 201, {
+            success: true,
+            id: Number(ins.lastInsertRowid),
+            message: `${subUser.full_name} assigned as Substitute for Period ${periodNumber} on ${date}.`
+          });
+        }
+
+        const delSubMatch = pathname.match(/^\/api\/substitutions\/(\d+)$/);
+        if (delSubMatch && req.method === 'DELETE') {
+          if (auth.role !== 'admin' && auth.role !== 'hod') {
+            return sendError(res, 403, 'Forbidden');
+          }
+          const subId = parseInt(delSubMatch[1], 10);
+          const existing = db.prepare('SELECT * FROM period_substitutions WHERE id = ?').get(subId);
+          if (!existing) return sendError(res, 404, 'Substitution record not found');
+          if (auth.role === 'hod' && auth.deptId && existing.department_id !== auth.deptId) {
+            return sendError(res, 403, 'Forbidden');
+          }
+          db.prepare('DELETE FROM period_substitutions WHERE id = ?').run(subId);
+          return sendJson(res, 200, { success: true, message: 'Substitute assignment removed.' });
+        }
       }
 
       // -----------------------------------------------------------
@@ -2252,11 +2865,17 @@ const server = http.createServer(async (req, res) => {
 
           // Today's Check-ins across Faculty, HOD, Principal & Vice Principal
           const rawStaffCheckIns = db.prepare(`
-            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, d.name as department_name,
+            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, u.shift_id,
+                   d.id as department_id, d.name as department_name,
+                   sh.name as shift_name, sh.cutoff_time as shift_cutoff, sh.is_night_shift as shift_is_night,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
-                   sa.check_in_gps_verified, sa.check_in_face_verified
+                   sa.check_in_gps_verified, sa.check_in_face_verified,
+                   sa.check_in_lat, sa.check_in_lng,
+                   CASE WHEN sa.check_in_photo IS NOT NULL AND sa.check_in_photo != '' THEN 1 ELSE 0 END as has_check_in_photo,
+                   CASE WHEN sa.check_out_photo IS NOT NULL AND sa.check_out_photo != '' THEN 1 ELSE 0 END as has_check_out_photo
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
+            LEFT JOIN shifts sh ON u.shift_id = sh.id
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
             WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal') AND u.is_active = 1
             ORDER BY sa.check_in_time DESC NULLS LAST
@@ -2279,11 +2898,17 @@ const server = http.createServer(async (req, res) => {
           const supportOnLeaveIds = new Set(supportOnLeaveRows.map(l => l.staff_id));
 
           const rawSupportCheckIns = db.prepare(`
-            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, d.name as department_name,
+            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, u.shift_id,
+                   d.name as department_name,
+                   sh.name as shift_name, sh.cutoff_time as shift_cutoff, sh.is_night_shift as shift_is_night,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
-                   sa.check_in_gps_verified, sa.check_in_face_verified
+                   sa.check_in_gps_verified, sa.check_in_face_verified,
+                   sa.check_in_lat, sa.check_in_lng,
+                   CASE WHEN sa.check_in_photo IS NOT NULL AND sa.check_in_photo != '' THEN 1 ELSE 0 END as has_check_in_photo,
+                   CASE WHEN sa.check_out_photo IS NOT NULL AND sa.check_out_photo != '' THEN 1 ELSE 0 END as has_check_out_photo
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
+            LEFT JOIN shifts sh ON u.shift_id = sh.id
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
             WHERE u.role IN ('office_staff', 'lab_staff', 'watchman') AND u.is_active = 1
             ORDER BY CASE u.role WHEN 'office_staff' THEN 1 WHEN 'lab_staff' THEN 2 WHEN 'watchman' THEN 3 ELSE 4 END,
@@ -2293,7 +2918,7 @@ const server = http.createServer(async (req, res) => {
           const supportStaffCheckIns = rawSupportCheckIns.map(c => ({
             ...c,
             on_leave_today: supportOnLeaveIds.has(c.id),
-            late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time) : 0,
+            late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time, c.shift_cutoff || '10:10', Boolean(c.shift_is_night)) : 0,
             check_in_time_12hr: c.check_in_time ? formatTime12Hr(c.check_in_time) : null
           }));
 
@@ -2326,13 +2951,53 @@ const server = http.createServer(async (req, res) => {
 
           const staffCheckIns = rawStaffCheckIns.map(c => ({
             ...c,
-            late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time) : 0,
+            late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time, c.shift_cutoff || '10:10', Boolean(c.shift_is_night)) : 0,
             check_in_time_12hr: c.check_in_time ? formatTime12Hr(c.check_in_time) : null
           }));
 
           const lateCheckIns = staffCheckIns
             .filter(c => c.status === 'late' && c.check_in_time)
             .sort((a, b) => (a.check_in_time || '').localeCompare(b.check_in_time || ''));
+
+          // Department-wise live teaching attendance % analytics
+          const deptStatsMap = new Map();
+          for (const c of staffCheckIns) {
+            if (!c.department_name) continue;
+            if (!deptStatsMap.has(c.department_name)) {
+              deptStatsMap.set(c.department_name, { departmentName: c.department_name, total: 0, present: 0, late: 0, absent: 0 });
+            }
+            const ds = deptStatsMap.get(c.department_name);
+            ds.total++;
+            if (c.check_in_time) {
+              ds.present++;
+              if (c.status === 'late') ds.late++;
+            } else if (!onLeaveIds.has(c.id)) {
+              ds.absent++;
+            }
+          }
+          const departmentAnalytics = Array.from(deptStatsMap.values()).map(ds => ({
+            ...ds,
+            attendancePct: ds.total > 0 ? Math.round((ds.present / ds.total) * 100) : 0
+          }));
+
+          // Today's holiday & queue counts
+          const { offMap: todayOffMap, workingSatMap: todayWsMap } = getHolidaysMap(today, today);
+          const todayHoliday = todayOffMap.get(today) || todayWsMap.get(today) || null;
+          const shifts = db.prepare('SELECT * FROM shifts ORDER BY is_default DESC, id ASC').all();
+          const pendingMissPunchCount = db.prepare("SELECT COUNT(*) as count FROM staff_attendance_corrections WHERE status = 'pending'").get().count;
+          const pendingPasswordResetCount = db.prepare("SELECT COUNT(*) as count FROM password_reset_requests WHERE status = 'pending'").get().count;
+          const todayVisitorsInsideCount = db.prepare("SELECT COUNT(*) as count FROM gate_visitor_logs WHERE date = ? AND status = 'inside'").get(today).count;
+          const todaySubstitutions = db.prepare(`
+            SELECT ps.*, ou.full_name as original_staff_name, su.full_name as substitute_staff_name,
+                   d.name as department_name, c.name as class_name
+            FROM period_substitutions ps
+            JOIN users ou ON ps.original_staff_id = ou.id
+            JOIN users su ON ps.substitute_staff_id = su.id
+            LEFT JOIN departments d ON ps.department_id = d.id
+            LEFT JOIN classes c ON ps.class_id = c.id
+            WHERE ps.date = ?
+            ORDER BY ps.period_number ASC, ps.id DESC
+          `).all(today);
 
           // Pending leave requests count
           const pendingLeavesCount = db.prepare("SELECT COUNT(*) as count FROM leave_requests WHERE status = 'pending'").get().count;
@@ -2440,6 +3105,15 @@ const server = http.createServer(async (req, res) => {
             lateCheckIns,
             onLeaveList: onLeaveRows,
             todayDutyLogs,
+            todayHoliday,
+            shifts,
+            lopLateRule: settings.lop_late_rule || 'track_only',
+            busSpeedLimitKmh: parseInt(settings.bus_speed_limit_kmh || '60', 10) || 60,
+            pendingMissPunchCount,
+            pendingPasswordResetCount,
+            todayVisitorsInsideCount,
+            todaySubstitutions,
+            departmentAnalytics,
             recentActivities: recentActivities.slice(0, 25),
             recent_activities: recentActivities.slice(0, 25),
             recentLogs
@@ -2456,12 +3130,14 @@ const server = http.createServer(async (req, res) => {
           let query = `
             SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone,
                    u.parent_phone, u.address, u.photo_url, u.photo_url as profile_photo,
-                   u.department_id, u.class_id, u.register_number, u.designation, u.is_active, u.created_at,
+                   u.department_id, u.class_id, u.shift_id, u.register_number, u.designation, u.is_active, u.created_at,
                    d.name as department_name, d.code as department_code,
-                   c.name as class_name
+                   c.name as class_name,
+                   sh.name as shift_name, sh.cutoff_time as shift_cutoff
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN classes c ON u.class_id = c.id
+            LEFT JOIN shifts sh ON u.shift_id = sh.id
             WHERE 1=1
           `;
           const params = [];
@@ -2506,6 +3182,7 @@ const server = http.createServer(async (req, res) => {
             : null;
           const rawDepartmentId = body.departmentId || body.department_id;
           const rawClassId = body.classId || body.class_id;
+          const rawShiftId = body.shiftId || body.shift_id;
           const registerNumber = typeof (body.registerNumber ?? body.register_number) === 'string' ? (body.registerNumber ?? body.register_number).trim().toUpperCase() : null;
           const designation = typeof body.designation === 'string' ? (body.designation.trim() || null) : null;
 
@@ -2535,6 +3212,14 @@ const server = http.createServer(async (req, res) => {
             }
             classId = pCls;
           }
+          let shiftId = null;
+          if (rawShiftId) {
+            const pSh = parseInt(rawShiftId, 10);
+            if (!Number.isInteger(pSh) || pSh <= 0 || !db.prepare('SELECT id FROM shifts WHERE id = ?').get(pSh)) {
+              return sendError(res, 400, 'Selected Shift does not exist');
+            }
+            shiftId = pSh;
+          }
 
           const existing = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username);
           if (existing) {
@@ -2554,8 +3239,8 @@ const server = http.createServer(async (req, res) => {
 
           const pwdData = hashPassword(password);
           const stmt = db.prepare(`
-            INSERT INTO users (username, password_hash, salt, role, full_name, email, phone, parent_phone, address, photo_url, department_id, class_id, register_number, designation, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            INSERT INTO users (username, password_hash, salt, role, full_name, email, phone, parent_phone, address, photo_url, department_id, class_id, shift_id, register_number, designation, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
           `);
           const resInsert = stmt.run(
             username,
@@ -2570,6 +3255,7 @@ const server = http.createServer(async (req, res) => {
             photoUrl,
             departmentId,
             classId,
+            shiftId,
             registerNumber || null,
             designation || defaultDesigMap[role] || 'Staff'
           );
@@ -2591,7 +3277,7 @@ const server = http.createServer(async (req, res) => {
           const body = await parseJsonBody(req);
           const {
             username, role, fullName, email, phone, parentPhone, address,
-            photoUrl, departmentId, classId, registerNumber, designation, isActive, newPassword
+            photoUrl, departmentId, classId, shiftId, registerNumber, designation, isActive, newPassword
           } = body;
 
           const user = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
@@ -2644,6 +3330,19 @@ const server = http.createServer(async (req, res) => {
             }
           }
 
+          let nextShiftId = user.shift_id ?? null;
+          if (shiftId !== undefined) {
+            if (shiftId === '' || shiftId === null) {
+              nextShiftId = null;
+            } else {
+              const pSh = parseInt(shiftId, 10);
+              if (!Number.isInteger(pSh) || pSh <= 0 || !db.prepare('SELECT id FROM shifts WHERE id = ?').get(pSh)) {
+                return sendError(res, 400, 'Selected Shift does not exist');
+              }
+              nextShiftId = pSh;
+            }
+          }
+
           const nextIsActive = isActive !== undefined && isActive !== null
             ? ((isActive === true || isActive === 1 || isActive === '1') ? 1 : 0)
             : null;
@@ -2668,6 +3367,7 @@ const server = http.createServer(async (req, res) => {
               photo_url = COALESCE(?, photo_url),
               department_id = ?,
               class_id = ?,
+              shift_id = ?,
               register_number = ?,
               designation = ?,
               is_active = COALESCE(?, is_active)
@@ -2683,6 +3383,7 @@ const server = http.createServer(async (req, res) => {
             (typeof photoUrl === 'string' && photoUrl) ? photoUrl : null,
             nextDeptId,
             nextClassId,
+            nextShiftId,
             nextRegNo,
             nextDesig,
             nextIsActive
@@ -2722,6 +3423,10 @@ const server = http.createServer(async (req, res) => {
           db.exec('BEGIN TRANSACTION;');
           try {
             db.prepare('DELETE FROM staff_attendance WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM staff_attendance_corrections WHERE staff_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM password_reset_requests WHERE user_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM gate_visitor_logs WHERE watchman_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM period_substitutions WHERE original_staff_id = ? OR substitute_staff_id = ?').run(targetUserId, targetUserId);
             db.prepare('DELETE FROM student_attendance WHERE student_id = ?').run(targetUserId);
             db.prepare('DELETE FROM student_daily_attendance WHERE student_id = ?').run(targetUserId);
             db.prepare('DELETE FROM staff_allocations WHERE staff_id = ?').run(targetUserId);
@@ -3248,42 +3953,356 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        // Export Staff & HOD Attendance Reports to CSV / Excel
-        if (pathname === '/api/admin/reports/export' && req.method === 'GET') {
-          const format = parsedUrl.searchParams.get('format') || 'csv';
-          const fromDate = parsedUrl.searchParams.get('from_date');
-          const toDate = parsedUrl.searchParams.get('to_date');
-          const deptId = parsedUrl.searchParams.get('department_id');
-          const month = parsedUrl.searchParams.get('month');
+        // Holidays Management (Master Admin Only for mutations)
+        if (pathname === '/api/admin/holidays' && req.method === 'POST') {
+          const body = await parseJsonBody(req);
+          const title = typeof body.title === 'string' ? body.title.trim() : '';
+          const date = typeof body.date === 'string' ? body.date.trim() : '';
+          const holidayType = body.holidayType === 'working_saturday' ? 'working_saturday' : 'holiday';
+          const description = typeof body.description === 'string' ? (body.description.trim() || null) : null;
 
-          let query = `
-            SELECT sa.date as Date,
-                   u.username as "Staff ID",
-                   u.full_name as "Faculty Name",
-                   upper(u.role) as Role,
-                   COALESCE(u.designation, '-') as Designation,
-                   COALESCE(d.name, '-') as Department,
-                   COALESCE(sa.check_in_time, '-') as "Check In",
-                   COALESCE(sa.check_out_time, '-') as "Check Out",
-                   COALESCE(sa.working_hours, 0) as "Working Hours",
-                   upper(COALESCE(sa.status, 'absent')) as Status,
-                   CASE WHEN sa.check_in_gps_verified = 1 THEN 'Yes (100m)' ELSE 'No' END as "GPS Verified",
-                   CASE WHEN sa.check_in_face_verified = 1 THEN 'Yes' ELSE 'No' END as "Face Verified"
-            FROM staff_attendance sa
-            JOIN users u ON sa.staff_id = u.id
+          if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            return sendError(res, 400, 'Holiday Title and valid Date (YYYY-MM-DD) are required');
+          }
+          const dup = db.prepare('SELECT id FROM holidays WHERE date = ?').get(date);
+          if (dup) {
+            db.prepare('UPDATE holidays SET title = ?, holiday_type = ?, description = ? WHERE id = ?').run(title, holidayType, description, dup.id);
+            logAudit(auth.id, auth.username, 'UPDATE_HOLIDAY', 'holidays', dup.id, `Updated ${holidayType}: ${title} (${date})`, clientIp);
+            return sendJson(res, 200, { success: true, id: dup.id, message: `Updated calendar entry for ${date}: ${title}` });
+          }
+
+          const ins = db.prepare('INSERT INTO holidays (title, date, description, holiday_type) VALUES (?, ?, ?, ?)').run(title, date, description, holidayType);
+          const holId = Number(ins.lastInsertRowid);
+          logAudit(auth.id, auth.username, 'ADD_HOLIDAY', 'holidays', holId, `Added ${holidayType}: ${title} (${date})`, clientIp);
+          return sendJson(res, 201, { success: true, id: holId, message: `Added '${title}' on ${date}` });
+        }
+
+        if (pathname.match(/^\/api\/admin\/holidays\/(\d+)$/) && req.method === 'DELETE') {
+          const holId = parseInt(pathname.match(/^\/api\/admin\/holidays\/(\d+)$/)[1], 10);
+          const existing = db.prepare('SELECT id, title, date FROM holidays WHERE id = ?').get(holId);
+          if (!existing) return sendError(res, 404, 'Holiday entry not found');
+          db.prepare('DELETE FROM holidays WHERE id = ?').run(holId);
+          logAudit(auth.id, auth.username, 'DELETE_HOLIDAY', 'holidays', holId, `Deleted holiday: ${existing.title} (${existing.date})`, clientIp);
+          return sendJson(res, 200, { success: true, message: `Removed '${existing.title}' (${existing.date})` });
+        }
+
+        // Shift Timings Management (General, Morning Watchman/Lab, Night Watchman, etc.)
+        if (pathname === '/api/admin/shifts' && req.method === 'GET') {
+          const shifts = db.prepare('SELECT * FROM shifts ORDER BY is_default DESC, id ASC').all();
+          return sendJson(res, 200, { success: true, shifts });
+        }
+
+        if (pathname === '/api/admin/shifts' && req.method === 'POST') {
+          const body = await parseJsonBody(req);
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          const code = typeof body.code === 'string' && body.code.trim()
+            ? body.code.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_')
+            : `SHIFT_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+          const startTime = typeof body.startTime === 'string' ? body.startTime.trim() : '';
+          const cutoffTime = typeof body.cutoffTime === 'string' ? body.cutoffTime.trim() : '';
+          const endTime = typeof body.endTime === 'string' ? body.endTime.trim() : '';
+          const isNightShift = body.isNightShift ? 1 : 0;
+
+          if (!name || !/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(cutoffTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+            return sendError(res, 400, 'Shift Name and valid HH:MM Start, On-Time Cutoff & End times are required');
+          }
+          const dup = db.prepare('SELECT id FROM shifts WHERE upper(code) = ?').get(code);
+          if (dup) return sendError(res, 409, `Shift code '${code}' already exists`);
+
+          const ins = db.prepare(`
+            INSERT INTO shifts (name, code, start_time, cutoff_time, end_time, is_night_shift, is_default)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+          `).run(name, code, startTime, cutoffTime, endTime, isNightShift);
+          const sId = Number(ins.lastInsertRowid);
+          logAudit(auth.id, auth.username, 'CREATE_SHIFT', 'shifts', sId, `Created shift ${name} (${startTime} - ${cutoffTime})`, clientIp);
+          return sendJson(res, 201, { success: true, id: sId, message: `Shift '${name}' created cleanly.` });
+        }
+
+        if (pathname.match(/^\/api\/admin\/shifts\/(\d+)$/) && req.method === 'PUT') {
+          const sId = parseInt(pathname.match(/^\/api\/admin\/shifts\/(\d+)$/)[1], 10);
+          const existing = db.prepare('SELECT * FROM shifts WHERE id = ?').get(sId);
+          if (!existing) return sendError(res, 404, 'Shift not found');
+
+          const body = await parseJsonBody(req);
+          const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name;
+          const startTime = typeof body.startTime === 'string' && /^\d{2}:\d{2}$/.test(body.startTime.trim()) ? body.startTime.trim() : existing.start_time;
+          const cutoffTime = typeof body.cutoffTime === 'string' && /^\d{2}:\d{2}$/.test(body.cutoffTime.trim()) ? body.cutoffTime.trim() : existing.cutoff_time;
+          const endTime = typeof body.endTime === 'string' && /^\d{2}:\d{2}$/.test(body.endTime.trim()) ? body.endTime.trim() : existing.end_time;
+          const isNightShift = body.isNightShift !== undefined ? (body.isNightShift ? 1 : 0) : existing.is_night_shift;
+
+          db.prepare('UPDATE shifts SET name = ?, start_time = ?, cutoff_time = ?, end_time = ?, is_night_shift = ? WHERE id = ?')
+            .run(name, startTime, cutoffTime, endTime, isNightShift, sId);
+          logAudit(auth.id, auth.username, 'UPDATE_SHIFT', 'shifts', sId, `Updated shift ${name} (Cutoff: ${cutoffTime})`, clientIp);
+          return sendJson(res, 200, { success: true, message: `Updated shift '${name}'.` });
+        }
+
+        if (pathname.match(/^\/api\/admin\/shifts\/(\d+)$/) && req.method === 'DELETE') {
+          const sId = parseInt(pathname.match(/^\/api\/admin\/shifts\/(\d+)$/)[1], 10);
+          const existing = db.prepare('SELECT * FROM shifts WHERE id = ?').get(sId);
+          if (!existing) return sendError(res, 404, 'Shift not found');
+          if (existing.is_default) return sendError(res, 400, 'Default General College Shift cannot be deleted');
+
+          db.prepare('UPDATE users SET shift_id = NULL WHERE shift_id = ?').run(sId);
+          db.prepare('DELETE FROM shifts WHERE id = ?').run(sId);
+          logAudit(auth.id, auth.username, 'DELETE_SHIFT', 'shifts', sId, `Deleted shift ${existing.name}`, clientIp);
+          return sendJson(res, 200, { success: true, message: `Removed shift '${existing.name}'` });
+        }
+
+        // Miss-Punch Corrections Queue (Oversight views read-only; Master Admin approves/rejects)
+        if (pathname === '/api/admin/miss-punch' && req.method === 'GET') {
+          const status = parsedUrl.searchParams.get('status');
+          let sql = `
+            SELECT sac.*, u.full_name as staff_name, u.username as staff_username, u.role, u.designation,
+                   d.name as department_name
+            FROM staff_attendance_corrections sac
+            JOIN users u ON sac.staff_id = u.id
             LEFT JOIN departments d ON u.department_id = d.id
             WHERE 1=1
           `;
           const params = [];
-          if (fromDate) { query += ' AND sa.date >= ?'; params.push(fromDate); }
-          if (toDate) { query += ' AND sa.date <= ?'; params.push(toDate); }
-          if (month) { query += ' AND sa.date LIKE ?'; params.push(`${month}%`); }
-          if (deptId) { query += ' AND u.department_id = ?'; params.push(deptId); }
+          if (status && ['pending', 'approved', 'rejected'].includes(status)) {
+            sql += ' AND sac.status = ?';
+            params.push(status);
+          }
+          sql += " ORDER BY CASE sac.status WHEN 'pending' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END, sac.id DESC LIMIT 100";
+          const requests = db.prepare(sql).all(...params);
+          return sendJson(res, 200, { success: true, requests, canApprove: auth.role === 'admin' });
+        }
 
-          query += ' ORDER BY sa.date DESC, u.full_name ASC';
-          let rows = db.prepare(query).all(...params);
+        if (pathname === '/api/admin/miss-punch/review' && req.method === 'POST') {
+          const body = await parseJsonBody(req);
+          const requestId = parseInt(body.requestId, 10);
+          const action = String(body.action || '').toLowerCase();
+          const remarks = typeof body.remarks === 'string' ? body.remarks.trim() : '';
 
-          if (rows.length === 0) {
+          if (!requestId || !['approved', 'rejected'].includes(action)) {
+            return sendError(res, 400, 'Valid Request ID and action (approved/rejected) are required');
+          }
+          const reqRow = db.prepare('SELECT * FROM staff_attendance_corrections WHERE id = ?').get(requestId);
+          if (!reqRow) return sendError(res, 404, 'Miss-punch request not found');
+          if (reqRow.status !== 'pending') return sendError(res, 400, `Request has already been ${reqRow.status}`);
+
+          const nowStr = `${getIstDate()} ${getIstTime24()}:00`;
+          db.prepare(`
+            UPDATE staff_attendance_corrections
+            SET status = ?, reviewed_by = ?, reviewed_by_name = ?, reviewed_at = ?, admin_remarks = ?
+            WHERE id = ?
+          `).run(action, auth.id, auth.name || auth.username, nowStr, remarks || null, requestId);
+
+          if (action === 'approved') {
+            const existingAtt = db.prepare('SELECT * FROM staff_attendance WHERE staff_id = ? AND date = ?').get(reqRow.staff_id, reqRow.attendance_date);
+            const userShift = getUserShiftInfo(reqRow.staff_id);
+            const nextIn = reqRow.requested_check_in || (existingAtt ? existingAtt.check_in_time : null);
+            const nextOut = reqRow.requested_check_out || (existingAtt ? existingAtt.check_out_time : null);
+            const lateMins = nextIn ? getLateMinutes(nextIn, userShift.cutoffTime, userShift.isNightShift) : 0;
+            const nextStatus = lateMins > 0 ? 'late' : 'on_time';
+            const nextHours = (nextIn && nextOut) ? calculateWorkingHours(nextIn, nextOut) : (existingAtt ? existingAtt.working_hours : 0);
+            const corrNote = `Admin Approved Miss-Punch (${reqRow.request_type}): ${reqRow.reason}`;
+
+            if (existingAtt) {
+              db.prepare(`
+                UPDATE staff_attendance
+                SET check_in_time = COALESCE(?, check_in_time),
+                    check_out_time = COALESCE(?, check_out_time),
+                    status = ?,
+                    working_hours = ?,
+                    check_in_gps_verified = 1,
+                    notes = ?
+                WHERE id = ?
+              `).run(nextIn, nextOut, nextStatus, nextHours, corrNote, existingAtt.id);
+            } else {
+              db.prepare(`
+                INSERT INTO staff_attendance (staff_id, date, check_in_time, check_out_time, status, working_hours, check_in_gps_verified, check_in_face_verified, notes)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?)
+              `).run(reqRow.staff_id, reqRow.attendance_date, nextIn, nextOut, nextStatus, nextHours, corrNote);
+            }
+          }
+
+          try {
+            db.prepare(`
+              INSERT INTO notifications (user_id, target_role, title, message, type)
+              VALUES (?, 'staff', ?, ?, 'attendance')
+            `).run(
+              reqRow.staff_id,
+              `Miss-Punch Request ${action.toUpperCase()}`,
+              `Your miss-punch correction for ${reqRow.attendance_date} was ${action} by Master Administrator.${remarks ? ' Remarks: ' + remarks : ''}`
+            );
+          } catch {}
+
+          logAudit(auth.id, auth.username, 'REVIEW_MISS_PUNCH', 'staff_attendance_corrections', requestId, `${action.toUpperCase()} miss-punch for ${reqRow.attendance_date}`, clientIp);
+          return sendJson(res, 200, { success: true, message: `Miss-punch correction request ${action} cleanly.` });
+        }
+
+        // Password Reset Requests Queue (Master Admin Only)
+        if (pathname === '/api/admin/password-requests' && req.method === 'GET') {
+          const requests = db.prepare(`
+            SELECT * FROM password_reset_requests
+            ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, id DESC LIMIT 50
+          `).all();
+          return sendJson(res, 200, { success: true, requests });
+        }
+
+        if (pathname === '/api/admin/password-requests/resolve' && req.method === 'POST') {
+          const body = await parseJsonBody(req);
+          const requestId = parseInt(body.requestId, 10);
+          const action = String(body.action || 'resolve').toLowerCase();
+          const newPassword = typeof body.newPassword === 'string' ? body.newPassword.trim() : '';
+
+          if (!requestId || !['resolve', 'dismiss'].includes(action)) {
+            return sendError(res, 400, 'Valid Request ID and action required');
+          }
+          const pr = db.prepare('SELECT * FROM password_reset_requests WHERE id = ?').get(requestId);
+          if (!pr) return sendError(res, 404, 'Password reset request not found');
+
+          const nowStr = `${getIstDate()} ${getIstTime24()}:00`;
+          if (action === 'resolve') {
+            if (!newPassword || newPassword.length < 4) {
+              return sendError(res, 400, 'Please enter a new password (min 4 characters)');
+            }
+            const { hash, salt } = hashPassword(newPassword);
+            db.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, pr.user_id);
+            db.prepare("UPDATE password_reset_requests SET status = 'resolved', resolved_by = ?, resolved_by_name = ?, resolved_at = ? WHERE id = ?")
+              .run(auth.id, auth.name || auth.username, nowStr, requestId);
+            logAudit(auth.id, auth.username, 'RESOLVE_PASSWORD_RESET', 'password_reset_requests', requestId, `Reset password for ${pr.username}`, clientIp);
+            return sendJson(res, 200, { success: true, message: `Password updated for '${pr.username}' and request marked resolved.` });
+          }
+
+          db.prepare("UPDATE password_reset_requests SET status = 'dismissed', resolved_by = ?, resolved_by_name = ?, resolved_at = ? WHERE id = ?")
+            .run(auth.id, auth.name || auth.username, nowStr, requestId);
+          return sendJson(res, 200, { success: true, message: `Dismissed request for '${pr.username}'.` });
+        }
+
+        // Reports Helper & Preview Endpoint (Daily / Monthly / LOP / Dept / Late / Duty)
+        const buildAdminReportData = () => {
+          const reportType = (parsedUrl.searchParams.get('type') || 'daily').toLowerCase();
+          const fromDate = parsedUrl.searchParams.get('from_date');
+          const toDate = parsedUrl.searchParams.get('to_date');
+          const deptId = parsedUrl.searchParams.get('department_id') || '';
+          const month = parsedUrl.searchParams.get('month') || '';
+          const roleFilter = (parsedUrl.searchParams.get('role') || '').trim();
+          const settings = getSettings();
+          const lopLateRule = settings.lop_late_rule || 'track_only';
+
+          const appendRoleDeptWhere = (sqlRef, paramsRef) => {
+            if (deptId) { sqlRef.val += ' AND u.department_id = ?'; paramsRef.push(parseInt(deptId, 10)); }
+            if (roleFilter === 'teaching') {
+              sqlRef.val += " AND u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal')";
+            } else if (roleFilter === 'support') {
+              sqlRef.val += " AND u.role IN ('office_staff', 'lab_staff', 'watchman')";
+            } else if (roleFilter && DAILY_CHECKIN_ROLES.includes(roleFilter)) {
+              sqlRef.val += ' AND u.role = ?';
+              paramsRef.push(roleFilter);
+            }
+          };
+
+          if (reportType === 'monthly' || reportType === 'lop') {
+            const mKey = month || getIstDate().slice(0, 7);
+            const payroll = computeMonthlyPayrollRows({ month: mKey, departmentId: deptId, roleFilter, lopLateRule });
+            const mapped = payroll.rows.map(r => ({
+              'Staff ID': r.username,
+              'Faculty Name': r.fullName,
+              Role: String(r.role || '').toUpperCase(),
+              Department: r.departmentName,
+              Shift: r.shiftName,
+              'Working Days': r.workingDays,
+              'Present Days': r.presentDays,
+              'Late Count': r.lateCount,
+              'Paid Leaves': r.paidLeaveDays,
+              'Absent Days': r.absentDays,
+              'Late LOP Days': r.latePenaltyDays,
+              'Total LOP Days': r.lopDays,
+              'Payable Days': r.payableDays,
+              'Total Hours': r.totalHours
+            }));
+            return { reportType, month: payroll.month, lopLateRule, rows: mapped };
+          }
+
+          if (reportType === 'dept') {
+            const today = getIstDate();
+            const sqlRef = {
+              val: `
+                SELECT COALESCE(d.name, 'Campus Support / Admin') as Department,
+                       COUNT(u.id) as "Total Staff",
+                       SUM(CASE WHEN sa.check_in_time IS NOT NULL THEN 1 ELSE 0 END) as "Present Today",
+                       SUM(CASE WHEN sa.status = 'late' THEN 1 ELSE 0 END) as "Late Arrivals",
+                       SUM(CASE WHEN sa.check_in_time IS NULL THEN 1 ELSE 0 END) as "Not Checked In"
+                FROM users u
+                LEFT JOIN departments d ON u.department_id = d.id
+                LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
+                WHERE u.role != 'admin' AND u.role != 'student' AND u.is_active = 1
+              `
+            };
+            const params = [today];
+            appendRoleDeptWhere(sqlRef, params);
+            sqlRef.val += ' GROUP BY COALESCE(d.name, \'Campus Support / Admin\') ORDER BY Department ASC';
+            const rows = db.prepare(sqlRef.val).all(...params).map(r => ({
+              ...r,
+              'Attendance %': r['Total Staff'] > 0 ? `${Math.round((r['Present Today'] / r['Total Staff']) * 100)}%` : '0%'
+            }));
+            return { reportType, date: today, rows };
+          }
+
+          if (reportType === 'duty') {
+            const sqlRef = {
+              val: `
+                SELECT s.date as Date,
+                       ('Period ' || s.period_number) as Period,
+                       u.username as "Staff ID",
+                       u.full_name as "Faculty Name",
+                       upper(u.role) as Role,
+                       COALESCE(d.name, '-') as Department,
+                       COALESCE(c.name, '-') as Class,
+                       COALESCE(sub.name, '-') as Subject,
+                       COALESCE(s.lesson_topic, '-') as "Lesson Topic",
+                       COALESCE(s.start_time, '-') as Time
+                FROM attendance_sessions s
+                JOIN users u ON s.staff_id = u.id
+                LEFT JOIN departments d ON s.department_id = d.id
+                LEFT JOIN classes c ON s.class_id = c.id
+                LEFT JOIN subjects sub ON s.subject_id = sub.id
+                WHERE 1=1
+              `
+            };
+            const params = [];
+            if (fromDate) { sqlRef.val += ' AND s.date >= ?'; params.push(fromDate); }
+            if (toDate) { sqlRef.val += ' AND s.date <= ?'; params.push(toDate); }
+            if (month) { sqlRef.val += ' AND s.date LIKE ?'; params.push(`${month}%`); }
+            appendRoleDeptWhere(sqlRef, params);
+            sqlRef.val += ' ORDER BY s.date DESC, s.period_number ASC LIMIT 500';
+            return { reportType, rows: db.prepare(sqlRef.val).all(...params) };
+          }
+
+          // 'daily' or 'late' report
+          const sqlRef = {
+            val: `
+              SELECT sa.date as Date,
+                     u.username as "Staff ID",
+                     u.full_name as "Faculty Name",
+                     upper(u.role) as Role,
+                     COALESCE(u.designation, '-') as Designation,
+                     COALESCE(d.name, '-') as Department,
+                     COALESCE(sa.check_in_time, '-') as "Check In",
+                     COALESCE(sa.check_out_time, '-') as "Check Out",
+                     COALESCE(sa.working_hours, 0) as "Working Hours",
+                     upper(COALESCE(sa.status, 'absent')) as Status,
+                     CASE WHEN sa.check_in_gps_verified = 1 THEN 'Yes (100m)' ELSE 'No' END as "GPS Verified",
+                     CASE WHEN sa.check_in_face_verified = 1 THEN 'Yes' ELSE 'No' END as "Face Verified"
+              FROM staff_attendance sa
+              JOIN users u ON sa.staff_id = u.id
+              LEFT JOIN departments d ON u.department_id = d.id
+              WHERE 1=1
+            `
+          };
+          const params = [];
+          if (reportType === 'late') { sqlRef.val += " AND sa.status = 'late'"; }
+          if (fromDate) { sqlRef.val += ' AND sa.date >= ?'; params.push(fromDate); }
+          if (toDate) { sqlRef.val += ' AND sa.date <= ?'; params.push(toDate); }
+          if (month) { sqlRef.val += ' AND sa.date LIKE ?'; params.push(`${month}%`); }
+          appendRoleDeptWhere(sqlRef, params);
+          sqlRef.val += ' ORDER BY sa.date DESC, u.full_name ASC';
+          let rows = db.prepare(sqlRef.val).all(...params);
+
+          if (rows.length === 0 && reportType === 'daily' && !deptId && !roleFilter) {
             rows = db.prepare(`
               SELECT date('now','localtime') as Date,
                      u.username as "Staff ID",
@@ -3303,6 +4322,18 @@ const server = http.createServer(async (req, res) => {
               ORDER BY u.full_name ASC
             `).all();
           }
+          return { reportType, rows };
+        };
+
+        if (pathname === '/api/admin/reports/preview' && req.method === 'GET') {
+          const data = buildAdminReportData();
+          return sendJson(res, 200, { success: true, ...data, count: data.rows.length });
+        }
+
+        // Export Staff, Support Staff & HOD Attendance / Payroll Reports to CSV / Excel
+        if (pathname === '/api/admin/reports/export' && req.method === 'GET') {
+          const format = parsedUrl.searchParams.get('format') || 'csv';
+          const { reportType, rows } = buildAdminReportData();
 
           const headers = rows.length > 0
             ? Object.keys(rows[0])
@@ -3316,15 +4347,14 @@ const server = http.createServer(async (req, res) => {
             csv += line + '\r\n';
           }
 
-          logAudit(auth.id, auth.username, 'EXPORT_REPORT', 'reports', rows.length, `Exported ${rows.length} attendance records`, clientIp);
+          logAudit(auth.id, auth.username, 'EXPORT_REPORT', 'reports', rows.length, `Exported ${rows.length} ${reportType} records`, clientIp);
 
           if (format === 'excel') {
             res.writeHead(200, {
               'Content-Type': 'application/vnd.ms-excel; charset=utf-8',
-              'Content-Disposition': `attachment; filename="kcas_attendance_report_${Date.now()}.xls"`
+              'Content-Disposition': `attachment; filename="kcas_${reportType}_report_${Date.now()}.xls"`
             });
-            // Excel HTML Table format
-            let htmlTable = `<html><head><meta charset="utf-8"></head><body><h2>Krishna College of Arts and Science (KCAS)</h2><h3>Attendance Report Export</h3><table border="1"><tr>`;
+            let htmlTable = `<html><head><meta charset="utf-8"></head><body><h2>Krishna College of Arts and Science (KCAS)</h2><h3>Attendance Report Export (${reportType.toUpperCase()})</h3><table border="1"><tr>`;
             headers.forEach(h => htmlTable += `<th style="background:#B91C1C;color:#fff;">${h}</th>`);
             htmlTable += `</tr>`;
             for (const row of rows) {
@@ -3337,7 +4367,7 @@ const server = http.createServer(async (req, res) => {
           } else {
             res.writeHead(200, {
               'Content-Type': 'text/csv; charset=utf-8',
-              'Content-Disposition': `attachment; filename="kcas_attendance_report_${Date.now()}.csv"`
+              'Content-Disposition': `attachment; filename="kcas_${reportType}_report_${Date.now()}.csv"`
             });
             return res.end(csv);
           }
@@ -3557,10 +4587,42 @@ const server = http.createServer(async (req, res) => {
                 else status = 'parked';
               }
 
+              const speedLimitKmh = Math.max(20, Math.min(140, parseInt(settings.bus_speed_limit_kmh || '60', 10) || 60));
+              const isOverspeed = status === 'moving' && Number(speed) > speedLimitKmh;
+              const allStops = db.prepare('SELECT * FROM bus_stops ORDER BY stop_order ASC, id ASC').all();
+              const myStops = allStops.filter(st => st.bus_id === bus.id).map(st => {
+                const stDist = hasCoords ? getDistanceInMeters(Number(lat), Number(lng), Number(st.latitude), Number(st.longitude)) : null;
+                const arrived = stDist !== null && stDist <= (Number(st.radius_meters) || 250);
+                return {
+                  id: st.id,
+                  busId: st.bus_id,
+                  stopName: st.stop_name,
+                  stopOrder: st.stop_order,
+                  latitude: Number(st.latitude),
+                  longitude: Number(st.longitude),
+                  expectedTime: st.expected_time || '',
+                  radiusMeters: Number(st.radius_meters) || 250,
+                  distanceMeters: stDist,
+                  arrived
+                };
+              });
+
+              const arrivedStop = myStops.find(s => s.arrived) || null;
+              let nearestStop = arrivedStop;
+              if (!nearestStop && myStops.length > 0 && hasCoords) {
+                nearestStop = myStops.reduce((best, s) => (best == null || (s.distanceMeters != null && s.distanceMeters < best.distanceMeters) ? s : best), null);
+              }
+              const etaMinutes = (hasCoords && nearestStop && !arrivedStop && Number(speed) >= 5)
+                ? Math.max(1, Math.round(nearestStop.distanceMeters / (Number(speed) * 1000 / 60)))
+                : null;
+
               const distanceMeters = hasCoords
                 ? getDistanceInMeters(Number(lat), Number(lng), campusLat, campusLng)
                 : null;
               const distanceKm = distanceMeters !== null ? Math.round((distanceMeters / 1000) * 100) / 100 : null;
+              const campusEtaMinutes = (hasCoords && distanceMeters !== null && Number(speed) >= 5 && distanceMeters > 150)
+                ? Math.max(1, Math.round(distanceMeters / (Number(speed) * 1000 / 60)))
+                : null;
 
               return {
                 id: bus.id,
@@ -3580,28 +4642,87 @@ const server = http.createServer(async (req, res) => {
                 latestPingMs,
                 latestPingIso: latestPingMs ? new Date(latestPingMs).toISOString() : null,
                 status,
+                isOverspeed,
+                speedLimitKmh,
+                stops: myStops,
+                arrivedStop,
+                nearestStop,
+                etaMinutes,
                 distanceMeters,
                 distanceKm,
+                campusEtaMinutes,
                 googleMapsUrl: hasCoords ? `https://www.google.com/maps?q=${Number(lat)},${Number(lng)}` : null
               };
             });
 
+            const speedLimitKmh = Math.max(20, Math.min(140, parseInt(settings.bus_speed_limit_kmh || '60', 10) || 60));
+            const overspeedBuses = buses.filter(b => b.isOverspeed);
             const summary = {
               totalBuses: buses.length,
               movingCount: buses.filter(b => b.status === 'moving').length,
               parkedCount: buses.filter(b => b.status === 'parked' || b.status === 'idling').length,
-              offlineCount: buses.filter(b => b.status === 'offline').length
+              offlineCount: buses.filter(b => b.status === 'offline').length,
+              overspeedCount: overspeedBuses.length,
+              speedLimitKmh
             };
 
             return sendJson(res, 200, {
               success: true,
-              config: protrack.getStatusMeta(),
+              config: { ...protrack.getStatusMeta(), speedLimitKmh },
               campus: { latitude: campusLat, longitude: campusLng, name: settings.college_name || 'KCAS Campus' },
               summary,
+              overspeedBuses: overspeedBuses.map(b => ({ id: b.id, busNumber: b.busNumber, speed: b.speed, speedLimitKmh })),
               buses,
               liveFetched,
               liveError
             });
+          }
+
+          if (pathname === '/api/admin/bus-gps/stops' && req.method === 'GET') {
+            const busId = parseInt(parsedUrl.searchParams.get('bus_id') || '0', 10);
+            const stops = busId
+              ? db.prepare('SELECT * FROM bus_stops WHERE bus_id = ? ORDER BY stop_order ASC, id ASC').all(busId)
+              : db.prepare(`
+                  SELECT bs.*, cb.bus_number
+                  FROM bus_stops bs
+                  JOIN college_buses cb ON bs.bus_id = cb.id
+                  ORDER BY cb.bus_number ASC, bs.stop_order ASC, bs.id ASC
+                `).all();
+            return sendJson(res, 200, { success: true, stops });
+          }
+
+          if (pathname === '/api/admin/bus-gps/stops' && req.method === 'POST') {
+            const body = await parseJsonBody(req);
+            const busId = parseInt(body.busId || body.bus_id, 10);
+            const stopName = typeof body.stopName === 'string' ? body.stopName.trim() : '';
+            const stopOrder = parseInt(body.stopOrder || body.stop_order || '1', 10) || 1;
+            const latitude = Number(body.latitude);
+            const longitude = Number(body.longitude);
+            const expectedTime = typeof body.expectedTime === 'string' ? (body.expectedTime.trim() || null) : null;
+            const radiusMeters = Math.max(50, Math.min(2000, parseInt(body.radiusMeters || '250', 10) || 250));
+
+            if (!busId || !stopName || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+              return sendError(res, 400, 'Bus, Stop Name, Latitude, and Longitude are required');
+            }
+            const bus = db.prepare('SELECT id, bus_number FROM college_buses WHERE id = ?').get(busId);
+            if (!bus) return sendError(res, 404, 'College Bus not found');
+
+            const ins = db.prepare(`
+              INSERT INTO bus_stops (bus_id, stop_name, stop_order, latitude, longitude, expected_time, radius_meters)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+            `).run(busId, stopName, stopOrder, latitude, longitude, expectedTime, radiusMeters);
+            const stopId = Number(ins.lastInsertRowid);
+            logAudit(auth.id, auth.username, 'ADD_BUS_STOP', 'bus_stops', stopId, `Added stop '${stopName}' for ${bus.bus_number}`, clientIp);
+            return sendJson(res, 201, { success: true, id: stopId, message: `Added route stop '${stopName}' to ${bus.bus_number}.` });
+          }
+
+          if (pathname.match(/^\/api\/admin\/bus-gps\/stops\/(\d+)$/) && req.method === 'DELETE') {
+            const stopId = parseInt(pathname.match(/^\/api\/admin\/bus-gps\/stops\/(\d+)$/)[1], 10);
+            const existing = db.prepare('SELECT id, stop_name FROM bus_stops WHERE id = ?').get(stopId);
+            if (!existing) return sendError(res, 404, 'Bus stop not found');
+            db.prepare('DELETE FROM bus_stops WHERE id = ?').run(stopId);
+            logAudit(auth.id, auth.username, 'DELETE_BUS_STOP', 'bus_stops', stopId, `Deleted bus stop ${existing.stop_name}`, clientIp);
+            return sendJson(res, 200, { success: true, message: `Removed stop '${existing.stop_name}'.` });
           }
 
           if (pathname === '/api/admin/bus-gps/config' && req.method === 'PUT') {
@@ -3614,6 +4735,8 @@ const server = http.createServer(async (req, res) => {
               ? (body.enabled === true || body.enabled === 1 || body.enabled === '1' || body.enabled === 'true')
               : curCfg.enabled;
             const newPassword = typeof body.password === 'string' ? body.password.trim() : '';
+            const speedLimitRaw = parseInt(body.speedLimitKmh, 10);
+            const speedLimitKmh = Number.isFinite(speedLimitRaw) ? Math.max(20, Math.min(140, speedLimitRaw)) : null;
 
             if (!account) {
               return sendError(res, 400, 'Protrack Account Username is required');
@@ -3630,6 +4753,9 @@ const server = http.createServer(async (req, res) => {
             upsertSetting.run('protrack_api_base', apiBase);
             upsertSetting.run('protrack_account', account);
             upsertSetting.run('protrack_enabled', enabled ? '1' : '0');
+            if (speedLimitKmh !== null) {
+              upsertSetting.run('bus_speed_limit_kmh', String(speedLimitKmh));
+            }
             if (newPassword) {
               upsertSetting.run('protrack_password', newPassword);
             }

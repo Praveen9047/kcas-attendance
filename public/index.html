@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.2.16">
+  <link rel="stylesheet" href="css/style.css?v=1.3.0">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -99,7 +99,7 @@
           <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <label class="form-label" for="loginPassword">Password</label>
-              <a href="#" onclick="App.showPasswordResetHint(event)" style="font-size:11px; color:#B91C1C; font-weight:600;">Reset Password?</a>
+              <a href="#" onclick="App.openForgotPasswordModal(event)" style="font-size:11px; color:#B91C1C; font-weight:600;">Forgot Password? Request Reset</a>
             </div>
             <div class="password-input-wrap">
               <input type="password" id="loginPassword" class="form-input password-input-field" placeholder="Enter your password" required autocomplete="current-password">
@@ -146,6 +146,9 @@
         </div>
       </div>
 
+      <!-- Today's Holiday / Special Schedule Banner -->
+      <div id="staffHolidayBanner" style="display:none; background:#F5F3FF; border:1.5px solid #DDD6FE; color:#5B21B6; border-radius:12px; padding:10px 14px; margin-bottom:12px; font-size:12.5px; font-weight:700;"></div>
+
       <!-- Staff Daily Attendance Card (Face + 100m GPS Verification) -->
       <div class="card" style="border: 2px solid #FECDD3;">
         <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -153,7 +156,7 @@
             <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">
               🛡️ Daily Biometric Attendance (Face + 100m Campus GPS)
             </h3>
-            <span style="font-size:11px; color:#64748B; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM • After 10:10 AM marked Late Check-In</span>
+            <span id="staffShiftBadgeBar" style="font-size:11px; color:#64748B; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM • After 10:10 AM marked Late Check-In</span>
           </div>
           <span id="staffAttendanceStatusBadge" class="status-badge status-pending">Not Checked In</span>
         </div>
@@ -189,7 +192,11 @@
           <button id="staffResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
             <span>🔄 Reset Check-In</span>
           </button>
+          <button id="staffMissPunchBtn" class="btn btn-outline btn-sm" onclick="App.openMissPunchModal()">
+            <span>⏱️ Miss-Punch Request</span>
+          </button>
         </div>
+        <div id="staffMyMissPunchList" style="margin-top:10px;"></div>
       </div>
 
       <!-- Staff Leave Balances Row -->
@@ -377,6 +384,70 @@
       </div>
       </div>
 
+      <!-- Today's Substitute / Proxy Period Assignments (Shown for Teaching Faculty when assigned) -->
+      <div class="card" id="staffMySubstitutionsCard" style="display:none; border:1.5px solid #FDE68A;">
+        <div class="card-header">
+          <h3 class="card-title" style="color:#B45309;">🔄 Substitute / Proxy Period Duties</h3>
+        </div>
+        <div id="staffMySubstitutionsList" style="font-size:12.5px;"></div>
+      </div>
+
+      <!-- Watchman Campus Gate Visitor & Vehicle Entry Log (Shown ONLY for Watchman login) -->
+      <div class="card" id="watchmanVisitorSection" style="display:none; border:2px solid #FDE68A;">
+        <div class="card-header" style="background:#FFFBEB; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h3 class="card-title" style="color:#B45309; font-size:16px; font-weight:800;">🛂 Campus Gate Visitor &amp; Vehicle Log</h3>
+            <p style="font-size:11.5px; color:#78350F; margin-top:2px;">Log campus visitors, parents, deliveries &amp; vehicles with 1-click Exit tracking.</p>
+          </div>
+          <span id="watchmanInsideBadge" class="status-badge status-pending">Inside: 0</span>
+        </div>
+
+        <form id="watchmanVisitorForm" onsubmit="App.handleGateVisitorSubmit(event)" style="margin-bottom:16px;">
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+            <div class="form-group">
+              <label class="form-label" for="visitorNameInput">Visitor Name</label>
+              <input type="text" id="visitorNameInput" class="form-input" placeholder="e.g. Karthik / Parcel Delivery" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="visitorPhoneInput">Mobile Number</label>
+              <input type="tel" id="visitorPhoneInput" class="form-input" placeholder="e.g. 9876543210">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="visitorVehicleInput">Vehicle Number (Optional)</label>
+              <input type="text" id="visitorVehicleInput" class="form-input" placeholder="e.g. TN 47 AB 1234">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="visitorPurposeInput">Purpose / Visit Reason</label>
+              <input type="text" id="visitorPurposeInput" class="form-input" placeholder="e.g. Parent Meeting / Office" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="visitorMeetInput">Person / Dept to Meet</label>
+              <input type="text" id="visitorMeetInput" class="form-input" placeholder="e.g. Principal / CS HOD">
+            </div>
+          </div>
+          <button type="submit" id="visitorSubmitBtn" class="btn btn-primary" style="width:100%; margin-top:6px;">
+            <span>➕ Log Campus Gate Entry</span>
+          </button>
+        </form>
+
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Visitor &amp; Phone</th>
+                <th>Vehicle</th>
+                <th>Purpose / Meeting</th>
+                <th>In / Out Time</th>
+                <th>Status / Action</th>
+              </tr>
+            </thead>
+            <tbody id="watchmanVisitorTableBody">
+              <tr><td colspan="5" style="text-align:center; color:#64748B;">No gate visitor entries recorded today yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- Staff Monthly Attendance History -->
       <div class="card">
         <div class="card-header">
@@ -518,6 +589,15 @@
               </tbody>
             </table>
           </div>
+
+          <!-- Department Substitute / Proxy Allocations -->
+          <div style="margin-top:16px; border:1px solid #FDE68A; background:#FFFBEB; border-radius:12px; padding:12px 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+              <strong style="font-size:13px; color:#B45309;">🔄 Today's Department Substitute / Proxy Periods</strong>
+              <button type="button" class="btn btn-outline btn-sm" onclick="App.openAssignSubstituteModal()">+ Assign Proxy Period</button>
+            </div>
+            <div id="hodSubstitutionsList" style="font-size:12px; color:#78350F;">No substitute classes assigned today.</div>
+          </div>
         </div>
 
         <!-- HOD SUB-VIEW 2: HOD PERSONAL BIOMETRIC ATTENDANCE, CALENDAR & HISTORY -->
@@ -564,7 +644,11 @@
               <button id="hodResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
                 <span>🔄 Reset Check-In</span>
               </button>
+              <button id="hodMissPunchBtn" class="btn btn-outline btn-sm" onclick="App.openMissPunchModal()">
+                <span>⏱️ Miss-Punch Request</span>
+              </button>
             </div>
+            <div id="hodMyMissPunchList" style="margin-top:10px;"></div>
           </div>
 
           <!-- HOD Monthly Attendance Calendar -->
@@ -860,6 +944,8 @@
         
         <!-- ADMIN SUB-TAB 1: OVERVIEW (All Metrics, Quick Actions, Daily Logs & Timeline) -->
         <div id="adminTabOverview">
+          <div id="adminHolidayBanner" style="display:none; background:#F5F3FF; border:1.5px solid #DDD6FE; color:#5B21B6; border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:12.5px; font-weight:700;"></div>
+
           <!-- Oversight Header Banner (Shown for Principal / Vice Principal) -->
           <div id="oversightHeaderBanner" class="card" style="display:none; background:linear-gradient(135deg, #FFFFFF 60%, #FEF2F2 100%); margin-bottom:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -993,6 +1079,14 @@
                 <span class="quick-action-icon">🚌</span>
                 <span class="quick-action-label">Live Bus GPS</span>
               </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('visitors')">
+                <span class="quick-action-icon">🛂</span>
+                <span class="quick-action-label">Gate Visitors</span>
+              </div>
+              <div class="quick-action-btn" data-admin-only="true" onclick="App.shareDailyWhatsAppReport('daily')">
+                <span class="quick-action-icon">📲</span>
+                <span class="quick-action-label">WhatsApp Share</span>
+              </div>
               <div class="quick-action-btn" data-admin-only="true" onclick="App.adminQuickAction('settings')">
                 <span class="quick-action-icon">⚙️</span>
                 <span class="quick-action-label">App Settings</span>
@@ -1004,7 +1098,10 @@
           <div class="card" id="adminLateCheckInsCard" style="border:1.5px solid #FDE68A; background:#FFFBEB; margin-bottom:16px;">
             <div class="card-header" style="border-bottom:1px solid #FDE68A; padding-bottom:10px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
               <h3 class="card-title" style="color:#B45309;">⏰ Late Check-Ins Today (After 10:10 AM — With Timing)</h3>
-              <span style="font-size:11px; color:#92400E; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM</span>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span style="font-size:11px; color:#92400E; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM</span>
+                <button type="button" data-admin-only="true" class="btn btn-outline btn-sm" style="border-color:#F59E0B; color:#B45309;" onclick="App.shareDailyWhatsAppReport('late')">📲 WhatsApp</button>
+              </div>
             </div>
             <div id="adminLateCheckInsList" style="font-size:12.5px; color:#78350F;">
               No late check-ins recorded today.
@@ -1066,6 +1163,18 @@
             </div>
           </div>
 
+          <!-- Today's Substitute / Proxy Period Allocations -->
+          <div class="card" id="adminTodaySubstitutionsCard" style="display:none; margin-top:16px; border:1.5px solid #FDE68A;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B45309;">🔄 Substitute / Proxy Periods Assigned Today</h3>
+                <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Proxy faculty assigned to cover classes for staff on leave.</p>
+              </div>
+              <button type="button" data-admin-only="true" class="btn btn-outline btn-sm" onclick="App.openAssignSubstituteModal()">+ Assign Proxy</button>
+            </div>
+            <div id="adminTodaySubstitutionsList" style="font-size:12.5px;"></div>
+          </div>
+
           <!-- Recent Activities Section -->
           <div class="card" style="margin-top:16px;">
             <div class="card-header">
@@ -1121,7 +1230,11 @@
               <button id="oversightResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
                 <span>🔄 Reset Check-In</span>
               </button>
+              <button id="oversightMissPunchBtn" class="btn btn-outline btn-sm" onclick="App.openMissPunchModal()">
+                <span>⏱️ Miss-Punch Request</span>
+              </button>
             </div>
+            <div id="oversightMyMissPunchList" style="margin-top:10px;"></div>
           </div>
 
           <div class="card">
@@ -1180,6 +1293,14 @@
 
         <!-- ADMIN SUB-TAB 2: USER MANAGEMENT (STAFF & HODS) -->
         <div id="adminTabUsers" style="display:none;">
+          <!-- Pending Forgot Password Requests Queue (Admin Only) -->
+          <div class="card" id="adminPasswordRequestsCard" data-admin-only="true" style="display:none; border:1.5px solid #FDE68A; background:#FFFBEB; margin-bottom:16px;">
+            <div class="card-header" style="border-bottom:1px solid #FDE68A; padding-bottom:10px; margin-bottom:10px;">
+              <h3 class="card-title" style="color:#B45309;">🔑 Password Reset Requests from Login Page</h3>
+            </div>
+            <div id="adminPasswordRequestsList" style="display:flex; flex-direction:column; gap:8px;"></div>
+          </div>
+
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
@@ -1193,8 +1314,17 @@
               </div>
             </div>
 
-            <div style="display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap;">
+            <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
               <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search by name, ID, role (principal, hod, assistant professor, office staff, lab staff, watchman), department..." oninput="App.filterAdminUsers()">
+              <div class="role-filter-chips" id="adminUserRoleChips">
+                <button type="button" class="role-filter-chip active" data-role-filter="all" onclick="App.setUserRoleFilter('all', this)">All Roles</button>
+                <button type="button" class="role-filter-chip" data-role-filter="teaching" onclick="App.setUserRoleFilter('teaching', this)">Teaching Faculty</button>
+                <button type="button" class="role-filter-chip" data-role-filter="hod" onclick="App.setUserRoleFilter('hod', this)">HODs</button>
+                <button type="button" class="role-filter-chip" data-role-filter="office_staff" onclick="App.setUserRoleFilter('office_staff', this)">Office Staff</button>
+                <button type="button" class="role-filter-chip" data-role-filter="lab_staff" onclick="App.setUserRoleFilter('lab_staff', this)">Lab Staff</button>
+                <button type="button" class="role-filter-chip" data-role-filter="watchman" onclick="App.setUserRoleFilter('watchman', this)">Watchman</button>
+                <button type="button" class="role-filter-chip" data-role-filter="leadership" onclick="App.setUserRoleFilter('leadership', this)">Principal / VP</button>
+              </div>
             </div>
 
             <div class="table-container">
@@ -1426,6 +1556,40 @@
               </table>
             </div>
           </div>
+
+          <!-- Miss-Punch Correction Requests Card (Admin Approves; Oversight Views Read-Only) -->
+          <div class="card" id="adminMissPunchCard" style="margin-top:16px; border:1.5px solid #FECDD3;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C;">⏱️ Miss-Punch Attendance Correction Requests</h3>
+                <p style="font-size:12px; color:#64748B;">Review forgotten Check-In / Check-Out or GPS issue requests submitted by staff. Only Master Administrator approves or rejects.</p>
+              </div>
+              <select id="adminFilterMissPunchStatus" class="form-select" style="width:160px;" onchange="App.loadAdminMissPunchRequests()">
+                <option value="">All Requests</option>
+                <option value="pending" selected>Pending Approval</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Staff Name &amp; Role</th>
+                    <th>Date</th>
+                    <th>Request Type</th>
+                    <th>Requested Timing</th>
+                    <th>Reason</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="adminMissPunchTableBody">
+                  <tr><td colspan="7" style="text-align:center;">Loading miss-punch requests...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- ADMIN SUB-TAB 5: REPORTS & ANALYTICS -->
@@ -1433,35 +1597,70 @@
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h3 class="card-title">📊 Attendance Reports & Export</h3>
-                <p style="font-size:12px; color:#64748B;">Generate daily, monthly, department, and duty reports in PDF and Excel/CSV formats.</p>
+                <h3 class="card-title">📊 Attendance, Payroll LOP &amp; Analytics Reports</h3>
+                <p style="font-size:12px; color:#64748B;">Preview &amp; export Daily, Monthly, Payroll Muster Roll (LOP), Department-wise, Late Arrival &amp; Class Duty reports.</p>
               </div>
-              <div style="display:flex; gap:8px;">
-                <button class="btn btn-outline btn-sm" onclick="App.exportAttendanceCsv()">📥 Export Excel / CSV</button>
-                <button class="btn btn-primary btn-sm" onclick="App.printAttendanceReport()">🖨️ Print / Save PDF</button>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-primary btn-sm" onclick="App.loadAdminReportPreview()">🔄 Preview Table</button>
+                <button class="btn btn-outline btn-sm" onclick="App.exportAttendanceCsv('csv')">📥 CSV</button>
+                <button class="btn btn-outline btn-sm" onclick="App.exportAttendanceCsv('excel')">📊 Excel (.xls)</button>
+                <button class="btn btn-outline btn-sm" onclick="App.printAttendanceReport()">🖨️ Print / PDF</button>
+                <button class="btn btn-outline btn-sm" data-admin-only="true" onclick="App.shareDailyWhatsAppReport('daily')">📲 WhatsApp</button>
               </div>
             </div>
 
-            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:16px;">
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px;">
               <div>
-                <label class="form-label">Report Type</label>
+                <label class="form-label" for="adminReportTypeSelect">Report Type</label>
                 <select id="adminReportTypeSelect" class="form-select" onchange="App.handleReportTypeChange()">
                   <option value="daily">Daily Attendance Report</option>
-                  <option value="monthly">Monthly Attendance Report</option>
-                  <option value="dept">Department-wise Report</option>
+                  <option value="monthly">Monthly Attendance Summary</option>
+                  <option value="lop">Monthly Payroll / LOP Register</option>
+                  <option value="dept">Department-wise Summary</option>
                   <option value="late">Late Arrival Report</option>
                   <option value="duty">Class Duty Teaching Report</option>
                 </select>
               </div>
               <div>
-                <label class="form-label">Month / Date</label>
-                <input type="month" id="adminReportMonthInput" class="form-input" value="2026-11">
+                <label class="form-label" for="adminReportMonthInput">Month</label>
+                <input type="month" id="adminReportMonthInput" class="form-input" onchange="App.loadAdminReportPreview()">
+              </div>
+              <div>
+                <label class="form-label" for="adminReportRoleSelect">Role Group</label>
+                <select id="adminReportRoleSelect" class="form-select" onchange="App.loadAdminReportPreview()">
+                  <option value="">All Roles</option>
+                  <option value="teaching">Teaching Faculty &amp; HOD</option>
+                  <option value="support">Support Staff (Office/Lab/Watchman)</option>
+                  <option value="assistant_professor">Assistant Professor</option>
+                  <option value="hod">HODs</option>
+                  <option value="office_staff">Office Staff</option>
+                  <option value="lab_staff">Lab Staff</option>
+                  <option value="watchman">Watchman</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label" for="adminReportDeptSelect">Department</label>
+                <select id="adminReportDeptSelect" class="form-select" onchange="App.loadAdminReportPreview()">
+                  <option value="">All Departments</option>
+                </select>
               </div>
             </div>
 
+            <div id="adminReportSummaryBadge" style="display:none; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:8px 12px; font-size:12px; margin-bottom:12px;"></div>
+
+            <!-- Live On-Screen Report Preview Table -->
+            <div class="table-container" id="adminReportPreviewContainer" style="margin-bottom:16px; max-height:360px; overflow:auto;">
+              <table class="data-table">
+                <thead id="adminReportPreviewHead"></thead>
+                <tbody id="adminReportPreviewBody">
+                  <tr><td style="text-align:center; padding:16px; color:#64748B;">Select filters above to preview report data.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
             <!-- Canvas Analytics Chart -->
-            <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:12px; padding:16px; margin-bottom:16px; text-align:center;">
-              <h4 style="font-size:13px; font-weight:800; color:#B91C1C; margin-bottom:8px;">Attendance Trend Chart</h4>
+            <div style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:12px; padding:16px; text-align:center;">
+              <h4 id="adminAnalyticsChartTitle" style="font-size:13px; font-weight:800; color:#B91C1C; margin-bottom:8px;">Attendance &amp; Department Breakdown Chart</h4>
               <canvas id="adminAnalyticsCanvas" width="600" height="200" style="max-width:100%; height:auto;"></canvas>
             </div>
           </div>
@@ -1595,6 +1794,92 @@
               </button>
             </div>
           </div>
+
+          <!-- Monthly Payroll / LOP Late Calculation Rule Card -->
+          <div id="lopRuleSettingsCard" class="card" style="margin-top:16px; border:1.5px solid #FECDD3;">
+            <div class="card-header">
+              <h3 class="card-title" style="color:#B91C1C; font-weight:800;">💰 Monthly Payroll &amp; Late Arrival LOP Rule</h3>
+              <p style="font-size:12px; color:#64748B; margin-top:2px;">Configure how Late Check-Ins count in the Monthly Payroll / LOP Register report.</p>
+            </div>
+            <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
+              <div style="flex:1; min-width:220px;">
+                <label class="form-label" for="settingLopLateRuleSelect">Late Arrival Deduction Rule</label>
+                <select id="settingLopLateRuleSelect" class="form-select">
+                  <option value="track_only" selected>Track Late Count Only (No automatic salary deduction)</option>
+                  <option value="3_lates_half_day">Every 3 Late Arrivals = 0.5 Day (Half Day) LOP</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="App.saveLopRuleSetting()">
+                <span>💾 Save LOP Rule</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- College Holidays & Working Saturdays Manager Card -->
+          <div id="holidayManagerCard" class="card" style="margin-top:16px; border:1.5px solid #DDD6FE;">
+            <div class="card-header">
+              <h3 class="card-title" style="color:#5B21B6; font-weight:800;">📅 College Holidays &amp; Working Days Manager</h3>
+              <p style="font-size:12px; color:#64748B; margin-top:2px;">Declared holidays automatically show purple on every staff calendar and prevent false absent marks.</p>
+            </div>
+            <form id="addHolidayForm" onsubmit="App.handleAddHoliday(event)" style="margin-bottom:12px;">
+              <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
+                <div class="form-group">
+                  <label class="form-label" for="holidayTitleInput">Holiday / Event Name</label>
+                  <input type="text" id="holidayTitleInput" class="form-input" placeholder="e.g. Pongal Holiday" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="holidayDateInput">Date</label>
+                  <input type="date" id="holidayDateInput" class="form-input" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="holidayTypeSelect">Type</label>
+                  <select id="holidayTypeSelect" class="form-select">
+                    <option value="holiday" selected>Official Holiday (Off Day)</option>
+                    <option value="working_saturday">Declared Working Saturday</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">➕ Add Holiday / Schedule</button>
+            </form>
+            <div id="adminHolidaysList" style="display:flex; flex-direction:column; gap:6px; font-size:12.5px;">
+              <span style="color:#64748B;">Loading holiday calendar...</span>
+            </div>
+          </div>
+
+          <!-- Staff & Watchman Shift Timings Card -->
+          <div id="shiftManagerCard" class="card" style="margin-top:16px; border:1.5px solid #DBEAFE;">
+            <div class="card-header">
+              <h3 class="card-title" style="color:#1E3A8A; font-weight:800;">⏱️ Shift Timings (Teaching, Watchman, Lab &amp; Office)</h3>
+              <p style="font-size:12px; color:#64748B; margin-top:2px;">Assign custom Check-In cutoff windows per staff account (e.g. Watchman Morning/Night shifts).</p>
+            </div>
+            <form id="addShiftForm" onsubmit="App.handleCreateShift(event)" style="margin-bottom:12px;">
+              <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:8px;">
+                <div class="form-group">
+                  <label class="form-label" for="shiftNameInput">Shift Name</label>
+                  <input type="text" id="shiftNameInput" class="form-input" placeholder="e.g. Gate Morning" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="shiftStartInput">Start</label>
+                  <input type="time" id="shiftStartInput" class="form-input" value="08:00" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="shiftCutoffInput">On-Time Cutoff</label>
+                  <input type="time" id="shiftCutoffInput" class="form-input" value="08:15" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="shiftEndInput">Shift End</label>
+                  <input type="time" id="shiftEndInput" class="form-input" value="16:00" required>
+                </div>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600;">
+                  <input type="checkbox" id="shiftIsNightCheckbox"> Overnight Night Shift
+                </label>
+                <button type="submit" class="btn btn-primary btn-sm">➕ Add Shift Timing</button>
+              </div>
+            </form>
+            <div id="adminShiftsList" style="display:flex; flex-direction:column; gap:6px; font-size:12.5px;"></div>
+          </div>
         </div>
 
         <!-- ADMIN SUB-TAB 8: BROADCAST NOTIFICATIONS -->
@@ -1687,6 +1972,7 @@
             </div>
 
             <div id="busGpsLiveNoticeBox" style="display:none; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:12px; color:#92400E;"></div>
+            <div id="busOverspeedAlertBanner" style="display:none; background:#FEF2F2; border:1.5px solid #FCA5A5; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:12px; color:#B91C1C; font-weight:700;"></div>
 
             <!-- 4 Fleet Summary Metrics -->
             <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px;">
@@ -1763,6 +2049,10 @@
                   <label class="form-label" for="protrackPasswordInput">Protrack Password</label>
                   <input type="password" id="protrackPasswordInput" class="form-input" placeholder="Enter password (or leave blank if saved)">
                 </div>
+                <div class="form-group">
+                  <label class="form-label" for="busSpeedLimitInput">Overspeed Alert Limit (km/h)</label>
+                  <input type="number" id="busSpeedLimitInput" class="form-input" min="20" max="140" value="60">
+                </div>
               </div>
 
               <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:700; color:#0F172A; margin:8px 0 12px;">
@@ -1782,6 +2072,39 @@
 
             <div style="margin-top:12px; background:#FEF2F2; border:1px solid #FECDD3; border-radius:10px; padding:10px 12px; font-size:11.5px; color:#7F1D1D; line-height:1.5;">
               <strong>Protrack Tip:</strong> Standard app accounts sometimes require your GPS dealer/Protrack support to enable <strong>Open API access</strong> (`api.protrack365.com`). Add each bus with its 15-digit GPS tracker <strong>IMEI</strong> above to see live speed &amp; map position here.
+            </div>
+          </div>
+        </div>
+
+        <!-- ADMIN SUB-TAB 11: WATCHMAN GATE VISITOR & VEHICLE LOGS -->
+        <div id="adminTabVisitors" style="display:none;">
+          <div class="card">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 class="card-title" style="color:#B45309;">🛂 Campus Gate Visitor &amp; Vehicle Register</h3>
+                <p style="font-size:12px; color:#64748B;">Entries logged by Campus Watchman (Viewable by Admin, Principal &amp; Vice Principal).</p>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input type="date" id="adminVisitorFilterDate" class="form-input" style="width:155px;" onchange="App.loadAdminGateVisitors()">
+                <button type="button" class="btn btn-outline btn-sm" onclick="App.loadAdminGateVisitors()">🔄 Refresh</button>
+              </div>
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Visitor &amp; Phone</th>
+                    <th>Vehicle</th>
+                    <th>Purpose / Meeting</th>
+                    <th>In / Out Time</th>
+                    <th>Logged By</th>
+                    <th>Status / Action</th>
+                  </tr>
+                </thead>
+                <tbody id="adminVisitorsTableBody">
+                  <tr><td colspan="6" style="text-align:center;">Loading visitor logs...</td></tr>
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1870,7 +2193,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">4. App Information</span>
-              <span class="settings-desc">Version 1.2.6 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.3.0 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -1913,7 +2236,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.2.16
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.3.0
         </div>
       </div>
 
@@ -2208,6 +2531,13 @@
         </div>
 
         <div class="form-group">
+          <label class="form-label" for="newUserShift">Assigned Shift Schedule</label>
+          <select id="newUserShift" class="form-select">
+            <option value="">General College Shift (09:50 AM – 10:10 AM Default)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
           <label class="form-label" for="newEmail">Email Address (Optional)</label>
           <input type="email" id="newEmail" class="form-input" placeholder="faculty@kcas.edu.in">
         </div>
@@ -2413,15 +2743,15 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.2.16 (Release Build 16)</div>
+        <div><strong>Current Version:</strong> 1.3.0 (Release Build 17)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> December 4, 2026</div>
-        <div><strong>Release Notes (v1.2.16):</strong>
+        <div><strong>Last Updated:</strong> December 9, 2026</div>
+        <div><strong>Release Notes (v1.3.0):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
-            <li>Support Staff Accounts &amp; Logins: Office Staff, Lab Staff, and Watchman roles with Daily Check-In/Out, Calendar, Leave Application, and Profile editing.</li>
-            <li>Dedicated Support Staff Attendance section on Overview (isolated from Teaching Faculty &amp; HOD metrics).</li>
-            <li>Master Administrator-only Protrack365 College Bus Live GPS Monitor, full system controls &amp; Leave Approvals (Accept/Reject).</li>
-            <li>Principal &amp; Vice Principal View-Only College Oversight + Own Biometric Attendance, Class Duty &amp; Personal Profile edit.</li>
+            <li>College Holidays &amp; Working Saturdays Manager + Shift Timings (General, Morning/Night Watchman, Lab &amp; Office Shifts).</li>
+            <li>Monthly Payroll / LOP Register, On-Screen Report Preview, Excel (.xls) &amp; WhatsApp Summary Share.</li>
+            <li>Check-In Selfie vs Profile Photo &amp; GPS Verification Proof Popup, Miss-Punch Correction Requests &amp; Login Forgot Password Request Queue.</li>
+            <li>Watchman Gate Visitor &amp; Vehicle Log, Faculty Substitute / Proxy Period Allocation &amp; Admin-only Bus Route Stops / Overspeed Alerts.</li>
           </ul>
         </div>
       </div>
@@ -2511,6 +2841,185 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
     </div>
   </div>
 
+  <!-- Modal: Forgot Password Request (Login Page) -->
+  <div id="forgotPasswordModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content" style="max-width:440px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">🔑 Request Password Reset</h3>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.closeForgotPasswordModal()">✕</button>
+      </div>
+      <p style="font-size:12px; color:#64748B; margin-bottom:12px;">Enter your Staff ID / Username below. Master Administrator will be notified to set a new password for your account.</p>
+      <form id="forgotPasswordForm" onsubmit="App.handleForgotPasswordSubmit(event)">
+        <div class="form-group">
+          <label class="form-label" for="forgotUsernameInput">Staff ID / Username</label>
+          <input type="text" id="forgotUsernameInput" class="form-input" placeholder="e.g. KCAS_CS_01" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="forgotPhoneInput">Registered Mobile Number (Optional)</label>
+          <input type="tel" id="forgotPhoneInput" class="form-input" placeholder="e.g. 9876543210">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="forgotNoteInput">Note for Admin (Optional)</label>
+          <input type="text" id="forgotNoteInput" class="form-input" placeholder="e.g. Forgot password / New phone">
+        </div>
+        <button type="submit" id="forgotSubmitBtn" class="btn btn-primary btn-lg" style="width:100%;">Send Reset Request to Admin</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Miss-Punch Attendance Correction Request -->
+  <div id="missPunchModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content" style="max-width:460px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 style="font-size:17px; color:#B91C1C; font-weight:800;">⏱️ Miss-Punch Correction Request</h3>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.closeMissPunchModal()">✕</button>
+      </div>
+      <p style="font-size:12px; color:#64748B; margin-bottom:12px;">Submit forgotten Check-In / Check-Out or Campus GPS error details for Master Administrator approval.</p>
+      <form id="missPunchForm" onsubmit="App.handleMissPunchSubmit(event)">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="missPunchDateInput">Attendance Date</label>
+            <input type="date" id="missPunchDateInput" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="missPunchTypeSelect">Correction Type</label>
+            <select id="missPunchTypeSelect" class="form-select" required>
+              <option value="missed_check_in">Missed Check-In</option>
+              <option value="missed_check_out">Missed Check-Out</option>
+              <option value="both">Both Check-In &amp; Out</option>
+              <option value="gps_issue">GPS Issue Inside Campus</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="missPunchInTimeInput">Check-In Time (HH:MM)</label>
+            <input type="time" id="missPunchInTimeInput" class="form-input" value="10:00">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="missPunchOutTimeInput">Check-Out Time (Optional)</label>
+            <input type="time" id="missPunchOutTimeInput" class="form-input">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="missPunchReasonInput">Detailed Reason</label>
+          <textarea id="missPunchReasonInput" class="form-textarea" rows="2" placeholder="e.g. Indoor lab GPS weak / Forgot evening check-out" required></textarea>
+        </div>
+        <button type="submit" id="missPunchSubmitBtn" class="btn btn-primary btn-lg" style="width:100%;">Submit Request for Approval</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Attendance Selfie vs Profile & GPS Proof -->
+  <div id="attendanceProofModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content" style="max-width:560px; max-height:90vh; overflow-y:auto;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div>
+          <h3 id="proofStaffName" style="font-size:17px; color:#B91C1C; font-weight:800;">Biometric &amp; GPS Verification Proof</h3>
+          <span id="proofMetaBadge" style="font-size:12px; color:#64748B;"></span>
+        </div>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.closeAttendanceProofModal()">✕</button>
+      </div>
+      <div id="proofPhotosContainer" class="proof-photos-grid"></div>
+      <div id="proofDetailsBox" style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px; font-size:12.5px; line-height:1.6;"></div>
+      <div style="display:flex; gap:10px; margin-top:14px; flex-wrap:wrap;">
+        <a id="proofMapsLinkBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="flex:1; text-decoration:none; display:none;">📍 Open GPS Pin in Maps</a>
+        <button type="button" class="btn btn-primary" style="flex:1;" onclick="App.closeAttendanceProofModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Assign Substitute / Proxy Period (Admin & HOD) -->
+  <div id="assignSubstituteModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content" style="max-width:500px; max-height:90vh; overflow-y:auto;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 style="font-size:17px; color:#B45309; font-weight:800;">🔄 Assign Substitute / Proxy Period</h3>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.closeAssignSubstituteModal()">✕</button>
+      </div>
+      <form id="assignSubstituteForm" onsubmit="App.handleAssignSubstituteSubmit(event)">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="subDateInput">Date</label>
+            <input type="date" id="subDateInput" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="subPeriodSelect">Period Number</label>
+            <select id="subPeriodSelect" class="form-select">
+              <option value="1">Period 1 (10:00 - 10:50)</option>
+              <option value="2">Period 2 (10:50 - 11:40)</option>
+              <option value="3">Period 3 (12:00 - 12:50)</option>
+              <option value="4">Period 4 (01:30 - 02:15)</option>
+              <option value="5">Period 5 (02:15 - 03:00)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="subOriginalStaffSelect">Faculty on Leave / Absent</label>
+          <select id="subOriginalStaffSelect" class="form-select" required></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="subSubstituteStaffSelect">Substitute / Proxy Faculty</label>
+          <select id="subSubstituteStaffSelect" class="form-select" required></select>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div class="form-group">
+            <label class="form-label" for="subClassSelect">Class / Degree</label>
+            <select id="subClassSelect" class="form-select"></select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="subSubjectInput">Subject Name</label>
+            <input type="text" id="subSubjectInput" class="form-input" placeholder="e.g. DBMS / English" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="subNotesInput">Instructions (Optional)</label>
+          <input type="text" id="subNotesInput" class="form-input" placeholder="e.g. Cover Unit 3 revision">
+        </div>
+        <button type="submit" id="subSubmitBtn" class="btn btn-primary btn-lg" style="width:100%;">Assign Proxy &amp; Notify Staff</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Manage Bus Route Stops & ETA (Master Admin Only) -->
+  <div id="busStopsModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content" style="max-width:520px; max-height:90vh; overflow-y:auto;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 id="busStopsModalTitle" style="font-size:17px; color:#B91C1C; font-weight:800;">🛑 Bus Route Stops &amp; ETA</h3>
+        <button type="button" class="btn btn-light btn-sm" onclick="App.closeBusStopsModal()">✕</button>
+      </div>
+      <form id="addBusStopForm" onsubmit="App.handleAddBusStopSubmit(event)" style="margin-bottom:14px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:12px;">
+        <input type="hidden" id="stopBusIdInput">
+        <div style="display:grid; grid-template-columns: 2fr 1fr; gap:8px;">
+          <div class="form-group">
+            <label class="form-label" for="stopNameInput">Stop Name</label>
+            <input type="text" id="stopNameInput" class="form-input" placeholder="e.g. Karur Bus Stand" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stopOrderInput">Order #</label>
+            <input type="number" id="stopOrderInput" class="form-input" value="1" min="1">
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px;">
+          <div class="form-group">
+            <label class="form-label" for="stopLatInput">Latitude</label>
+            <input type="number" step="any" id="stopLatInput" class="form-input" placeholder="10.9601" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stopLngInput">Longitude</label>
+            <input type="number" step="any" id="stopLngInput" class="form-input" placeholder="78.0766" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stopExpectedTimeInput">Expected Time</label>
+            <input type="text" id="stopExpectedTimeInput" class="form-input" placeholder="08:30 AM">
+          </div>
+        </div>
+        <input type="hidden" id="stopRadiusInput" value="250">
+        <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">➕ Add Bus Route Stop</button>
+      </form>
+      <div id="busStopsListContainer" style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;"></div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
@@ -2520,8 +3029,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.2.16" defer></script>
-  <script src="js/api.js?v=1.2.16" defer></script>
-  <script src="js/app.js?v=1.2.16" defer></script>
+  <script src="js/charts.js?v=1.3.0" defer></script>
+  <script src="js/api.js?v=1.3.0" defer></script>
+  <script src="js/app.js?v=1.3.0" defer></script>
 </body>
 </html>
