@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.3.0">
+  <link rel="stylesheet" href="css/style.css?v=1.3.1">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -558,7 +558,7 @@
           <button class="tab-btn" id="hodTabBtnMyattendance" onclick="App.switchHodSubTab('myattendance')">🛡️ My Check-In</button>
           <button class="tab-btn" id="hodTabBtnDuty" onclick="App.switchHodSubTab('duty')">📋 Class Duties</button>
           <button class="tab-btn" id="hodTabBtnLeaves" onclick="App.switchHodSubTab('leaves')">🏖️ Leaves (<span id="hodPendingLeaveCount">0</span>)</button>
-          <button class="tab-btn" id="hodTabBtnMonthly" onclick="App.switchHodSubTab('monthly')">📊 Monthly Reports</button>
+          <button class="tab-btn" id="hodTabBtnMonthly" onclick="App.switchHodSubTab('monthly')">📊 Dept Reports</button>
         </div>
 
         <!-- HOD SUB-VIEW 1: DEPARTMENT ATTENDANCE -->
@@ -896,9 +896,17 @@
           </div>
         </div>
 
-        <!-- HOD SUB-VIEW 4: MONTHLY DEPARTMENT REPORT -->
+        <!-- HOD SUB-VIEW 4: WEEKLY & MONTHLY DEPARTMENT REPORTS -->
         <div id="hodSubTabMonthly" style="display:none;">
-          <div class="table-container">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="role-filter-chip active" id="hodReportModeMonthlyBtn" onclick="App.switchHodReportPeriod('monthly')">🗓️ Monthly Report</button>
+              <button type="button" class="role-filter-chip" id="hodReportModeWeeklyBtn" onclick="App.switchHodReportPeriod('weekly')">📅 Weekly Report (Mon–Sun)</button>
+            </div>
+            <span id="hodReportRangeBadge" style="font-size:11.5px; color:#64748B; font-weight:600;"></span>
+          </div>
+
+          <div id="hodMonthlyReportWrap" class="table-container">
             <table class="data-table">
               <thead>
                 <tr>
@@ -912,6 +920,25 @@
               </thead>
               <tbody id="hodMonthlyReportTableBody">
                 <tr><td colspan="6" style="text-align:center;">Loading monthly report...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="hodWeeklyReportWrap" class="table-container" style="display:none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Staff Name</th>
+                  <th>Mon–Sun Status</th>
+                  <th>Present</th>
+                  <th>Late</th>
+                  <th>Leaves</th>
+                  <th>Absent</th>
+                  <th>Rate</th>
+                </tr>
+              </thead>
+              <tbody id="hodWeeklyReportTableBody">
+                <tr><td colspan="7" style="text-align:center;">Loading weekly report...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1597,15 +1624,15 @@
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h3 class="card-title">📊 Attendance, Payroll LOP &amp; Analytics Reports</h3>
-                <p style="font-size:12px; color:#64748B;">Preview &amp; export Daily, Monthly, Payroll Muster Roll (LOP), Department-wise, Late Arrival &amp; Class Duty reports.</p>
+                <h3 class="card-title">📊 Attendance, Weekly, Payroll LOP &amp; Analytics Reports</h3>
+                <p style="font-size:12px; color:#64748B;">Preview &amp; export Daily, Weekly (Mon–Sun), Monthly, Payroll Muster Roll (LOP), Department-wise, Late Arrival &amp; Class Duty reports.</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button class="btn btn-primary btn-sm" onclick="App.loadAdminReportPreview()">🔄 Preview Table</button>
                 <button class="btn btn-outline btn-sm" onclick="App.exportAttendanceCsv('csv')">📥 CSV</button>
                 <button class="btn btn-outline btn-sm" onclick="App.exportAttendanceCsv('excel')">📊 Excel (.xls)</button>
                 <button class="btn btn-outline btn-sm" onclick="App.printAttendanceReport()">🖨️ Print / PDF</button>
-                <button class="btn btn-outline btn-sm" data-admin-only="true" onclick="App.shareDailyWhatsAppReport('daily')">📲 WhatsApp</button>
+                <button class="btn btn-outline btn-sm" data-admin-only="true" onclick="App.shareSelectedReportWhatsApp()">📲 WhatsApp</button>
               </div>
             </div>
 
@@ -1614,6 +1641,7 @@
                 <label class="form-label" for="adminReportTypeSelect">Report Type</label>
                 <select id="adminReportTypeSelect" class="form-select" onchange="App.handleReportTypeChange()">
                   <option value="daily">Daily Attendance Report</option>
+                  <option value="weekly">Weekly Attendance Report (Mon–Sun)</option>
                   <option value="monthly">Monthly Attendance Summary</option>
                   <option value="lop">Monthly Payroll / LOP Register</option>
                   <option value="dept">Department-wise Summary</option>
@@ -1621,9 +1649,19 @@
                   <option value="duty">Class Duty Teaching Report</option>
                 </select>
               </div>
-              <div>
+              <div id="adminReportMonthGroup">
                 <label class="form-label" for="adminReportMonthInput">Month</label>
                 <input type="month" id="adminReportMonthInput" class="form-input" onchange="App.loadAdminReportPreview()">
+              </div>
+              <div id="adminReportWeekGroup" style="display:none;">
+                <label class="form-label" for="adminReportWeekPresetSelect">Week Period (Mon–Sun)</label>
+                <select id="adminReportWeekPresetSelect" class="form-select" onchange="App.handleWeekPresetChange()">
+                  <option value="this_week">This Week (Current)</option>
+                  <option value="last_week">Last Week</option>
+                  <option value="two_weeks_ago">2 Weeks Ago</option>
+                  <option value="custom">Custom Date's Week</option>
+                </select>
+                <input type="date" id="adminReportWeekDateInput" class="form-input" style="margin-top:6px;" onchange="App.handleWeekDateInputChange()">
               </div>
               <div>
                 <label class="form-label" for="adminReportRoleSelect">Role Group</label>
@@ -2193,7 +2231,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">4. App Information</span>
-              <span class="settings-desc">Version 1.3.0 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.3.1 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -2236,7 +2274,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.3.0
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.3.1
         </div>
       </div>
 
@@ -2743,11 +2781,12 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.3.0 (Release Build 17)</div>
+        <div><strong>Current Version:</strong> 1.3.1 (Release Build 18)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
         <div><strong>Last Updated:</strong> December 9, 2026</div>
-        <div><strong>Release Notes (v1.3.0):</strong>
+        <div><strong>Release Notes (v1.3.1):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
+            <li>Weekly Attendance Summary Report (Mon–Sun grid, Weekly Bar Chart, CSV/Excel/Print &amp; WhatsApp Summary + HOD Dept Weekly Report).</li>
             <li>College Holidays &amp; Working Saturdays Manager + Shift Timings (General, Morning/Night Watchman, Lab &amp; Office Shifts).</li>
             <li>Monthly Payroll / LOP Register, On-Screen Report Preview, Excel (.xls) &amp; WhatsApp Summary Share.</li>
             <li>Check-In Selfie vs Profile Photo &amp; GPS Verification Proof Popup, Miss-Punch Correction Requests &amp; Login Forgot Password Request Queue.</li>
@@ -3029,8 +3068,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.3.0" defer></script>
-  <script src="js/api.js?v=1.3.0" defer></script>
-  <script src="js/app.js?v=1.3.0" defer></script>
+  <script src="js/charts.js?v=1.3.1" defer></script>
+  <script src="js/api.js?v=1.3.1" defer></script>
+  <script src="js/app.js?v=1.3.1" defer></script>
 </body>
 </html>

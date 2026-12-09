@@ -1675,7 +1675,10 @@ const App = {
       this.renderHodSubstitutions(data.todaySubstitutions || []);
       this.renderHodDutyTable(data.todayDutyLogs || data.today_duties || []);
       this.renderHodPendingLeaves(deptLeaves);
+      this.hodWeeklyRangeCache = data.weeklyRange || null;
+      this.hodWeeklyReportCache = data.weeklyReport || [];
       this.renderHodMonthlyReport(data.monthlyReport || data.monthly_report || []);
+      this.renderHodWeeklyReport(this.hodWeeklyReportCache, this.hodWeeklyRangeCache);
 
       Promise.all([
         this.renderStaffCalendar(),
@@ -1846,6 +1849,65 @@ const App = {
             <span class="status-badge ${badgeCls}">${st === 'pending' ? 'PENDING ADMIN' : st.toUpperCase()}</span>
             ${l.reviewed_by_name ? `<div style="font-size:10px; color:#64748B; margin-top:3px;">By ${this.escapeHtml(l.reviewed_by_name)}</div>` : ''}
           </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  switchHodReportPeriod(mode = 'monthly') {
+    this._hodReportPeriod = mode === 'weekly' ? 'weekly' : 'monthly';
+    const monthlyWrap = document.getElementById('hodMonthlyReportWrap');
+    const weeklyWrap = document.getElementById('hodWeeklyReportWrap');
+    const mBtn = document.getElementById('hodReportModeMonthlyBtn');
+    const wBtn = document.getElementById('hodReportModeWeeklyBtn');
+    const badge = document.getElementById('hodReportRangeBadge');
+    const isWeekly = this._hodReportPeriod === 'weekly';
+    if (monthlyWrap) monthlyWrap.style.display = isWeekly ? 'none' : 'block';
+    if (weeklyWrap) weeklyWrap.style.display = isWeekly ? 'block' : 'none';
+    if (mBtn) mBtn.classList.toggle('active', !isWeekly);
+    if (wBtn) wBtn.classList.toggle('active', isWeekly);
+    if (badge) {
+      badge.textContent = isWeekly && this.hodWeeklyRangeCache
+        ? `Week: ${this.hodWeeklyRangeCache.label}`
+        : '';
+    }
+  },
+
+  renderHodWeeklyReport(reports, range = null) {
+    const tbody = document.getElementById('hodWeeklyReportTableBody');
+    const badge = document.getElementById('hodReportRangeBadge');
+    if (badge && this._hodReportPeriod === 'weekly' && range) {
+      badge.textContent = `Week: ${range.label}`;
+    }
+    if (!tbody) return;
+    if (!reports || reports.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;">No weekly records available.</td></tr>';
+      return;
+    }
+    const dayKeys = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const chipColor = (code) => {
+      if (!code || code === '-') return '#94A3B8';
+      if (code.startsWith('P ')) return '#059669';
+      if (code.startsWith('L ')) return '#D97706';
+      if (code === 'ABS' || code === 'LOP') return '#DC2626';
+      if (code === 'HOL' || code === 'SUN') return '#7C3AED';
+      return '#2563EB';
+    };
+    tbody.innerHTML = reports.map(r => {
+      const strip = dayKeys.map(k => {
+        const raw = (r.dayCodes && r.dayCodes[k]) || '-';
+        const shortTag = raw.startsWith('P ') ? 'P' : raw.startsWith('L ') ? 'L' : raw;
+        return `<span title="${this.escapeHtml(k + ': ' + raw)}" style="display:inline-block; padding:2px 5px; border-radius:4px; font-size:10px; font-weight:700; color:#fff; background:${chipColor(raw)}; margin-right:2px;">${this.escapeHtml(k.slice(0, 2))}:${this.escapeHtml(shortTag)}</span>`;
+      }).join('');
+      return `
+        <tr>
+          <td><strong>${this.escapeHtml(r.full_name)}</strong></td>
+          <td style="white-space:nowrap;">${strip}</td>
+          <td style="color:#059669; font-weight:700;">${r.present_days}/${r.working_days}</td>
+          <td style="color:#D97706; font-weight:700;">${r.late_days}</td>
+          <td style="color:#2563EB; font-weight:700;">${r.leave_days}</td>
+          <td style="color:#DC2626; font-weight:700;">${r.absent_days}</td>
+          <td><strong>${r.attendance_rate}%</strong></td>
         </tr>
       `;
     }).join('');
@@ -2034,6 +2096,11 @@ const App = {
       if (reportMonthEl && !reportMonthEl.value && data.today) {
         reportMonthEl.value = data.today.slice(0, 7);
       }
+      const reportWeekDateEl = document.getElementById('adminReportWeekDateInput');
+      if (reportWeekDateEl && !reportWeekDateEl.value && data.today) {
+        reportWeekDateEl.value = data.today;
+      }
+      this.syncReportPeriodInputs();
       const visitorDateEl = document.getElementById('adminVisitorFilterDate');
       if (visitorDateEl && !visitorDateEl.value && data.today) {
         visitorDateEl.value = data.today;
@@ -3473,17 +3540,58 @@ const App = {
   // -------------------------------------------------------------
   // Reports & Analytics Export (Real Authenticated Server Export)
   // -------------------------------------------------------------
+  syncReportPeriodInputs() {
+    const type = (document.getElementById('adminReportTypeSelect') || {}).value || 'daily';
+    const monthGrp = document.getElementById('adminReportMonthGroup');
+    const weekGrp = document.getElementById('adminReportWeekGroup');
+    const isWeekly = type === 'weekly';
+    if (monthGrp) monthGrp.style.display = isWeekly ? 'none' : 'block';
+    if (weekGrp) weekGrp.style.display = isWeekly ? 'block' : 'none';
+  },
+
+  shiftIsoCalendarDate(baseDateStr, deltaDays) {
+    const ref = /^\d{4}-\d{2}-\d{2}$/.test(String(baseDateStr || ''))
+      ? baseDateStr
+      : (this.adminTodayStr || new Date().toISOString().slice(0, 10));
+    const [y, m, d] = ref.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+  },
+
+  handleWeekPresetChange() {
+    const presetEl = document.getElementById('adminReportWeekPresetSelect');
+    const dateEl = document.getElementById('adminReportWeekDateInput');
+    const todayBase = this.adminTodayStr || new Date().toISOString().slice(0, 10);
+    if (presetEl && dateEl) {
+      if (presetEl.value === 'this_week') dateEl.value = todayBase;
+      else if (presetEl.value === 'last_week') dateEl.value = this.shiftIsoCalendarDate(todayBase, -7);
+      else if (presetEl.value === 'two_weeks_ago') dateEl.value = this.shiftIsoCalendarDate(todayBase, -14);
+    }
+    this.loadAdminReportPreview().catch(() => {});
+  },
+
+  handleWeekDateInputChange() {
+    const presetEl = document.getElementById('adminReportWeekPresetSelect');
+    if (presetEl) presetEl.value = 'custom';
+    this.loadAdminReportPreview().catch(() => {});
+  },
+
   handleReportTypeChange() {
+    this.syncReportPeriodInputs();
     this.loadAdminReportPreview().catch(() => {});
   },
 
   getAdminReportFilterParams() {
     const type = (document.getElementById('adminReportTypeSelect') || {}).value || 'daily';
     const month = (document.getElementById('adminReportMonthInput') || {}).value || '';
+    const weekDate = (document.getElementById('adminReportWeekDateInput') || {}).value || '';
     const role = (document.getElementById('adminReportRoleSelect') || {}).value || '';
     const department_id = (document.getElementById('adminReportDeptSelect') || {}).value || '';
     const params = { type };
-    if (month) params.month = month;
+    if (type === 'weekly') {
+      if (weekDate) params.week_date = weekDate;
+    } else if (month) {
+      params.month = month;
+    }
     if (role) params.role = role;
     if (department_id) params.department_id = department_id;
     return params;
@@ -5022,11 +5130,17 @@ const App = {
     const params = this.getAdminReportFilterParams();
     try {
       const res = await API.getReportPreview(params);
+      this.lastReportPreviewRes = res;
       const rows = res.rows || [];
       if (summaryEl) {
         summaryEl.style.display = 'block';
-        const extra = res.lopLateRule ? ` • LOP Rule: ${res.lopLateRule === '3_lates_half_day' ? '3 Lates = 0.5 Day' : 'Track Late Count Only'}` : '';
-        summaryEl.textContent = `Report: ${(res.reportType || 'daily').toUpperCase()} • ${rows.length} Records${res.month ? ' • Month: ' + res.month : ''}${extra}`;
+        const periodInfo = res.weekLabel
+          ? ` • Week: ${res.weekLabel}`
+          : (res.month ? ` • Month: ${res.month}` : '');
+        const extra = res.lopLateRule
+          ? ` • LOP Rule: ${res.lopLateRule === '3_lates_half_day' ? '3 Lates = 0.5 Day' : 'Track Late Count Only'}`
+          : (res.summary && res.summary.avgAttendancePct != null ? ` • Weekly Avg: ${res.summary.avgAttendancePct}%` : '');
+        summaryEl.textContent = `Report: ${(res.reportType || 'daily').toUpperCase()} • ${rows.length} Records${periodInfo}${extra}`;
       }
       if (rows.length === 0) {
         headEl.innerHTML = '';
@@ -5038,7 +5152,14 @@ const App = {
       headEl.innerHTML = `<tr>${cols.map(c => `<th>${this.escapeHtml(c)}</th>`).join('')}</tr>`;
       bodyEl.innerHTML = rows.slice(0, 120).map(r => `<tr>${cols.map(c => `<td>${this.escapeHtml(r[c] ?? '-')}</td>`).join('')}</tr>`).join('');
 
-      if (params.type === 'dept') {
+      if (params.type === 'weekly' && Array.isArray(res.dailyBreakdown) && res.dailyBreakdown.length > 0) {
+        const custom = res.dailyBreakdown.filter(d => !d.isSunday).map(d => ({
+          label: d.dayName,
+          val: d.presentCount,
+          pct: d.attendancePct
+        }));
+        this.renderAnalyticsCanvas(custom);
+      } else if (params.type === 'dept') {
         const custom = rows.slice(0, 6).map(r => ({
           label: String(r.Department || 'Dept').replace(/^Department of\s+/i, '').slice(0, 12),
           val: r['Present Today'] || 0,
@@ -5062,6 +5183,21 @@ const App = {
     if (!opened) {
       this.showToast('Report summary copied! Open WhatsApp to paste.', 'info');
     }
+  },
+
+  shareSelectedReportWhatsApp() {
+    const reportType = (document.getElementById('adminReportTypeSelect') || {}).value || 'daily';
+    if (reportType === 'weekly' && this.lastReportPreviewRes && this.lastReportPreviewRes.reportType === 'weekly') {
+      const r = this.lastReportPreviewRes;
+      const dayLines = (r.dailyBreakdown || [])
+        .filter(d => !d.isSunday)
+        .map(d => `${d.dayName} (${d.date.slice(5)}): ${d.presentCount}/${d.totalStaff} (${d.attendancePct}%)${d.lateCount ? `, ${d.lateCount} Late` : ''}`)
+        .join('\n');
+      const msg = `*KCAS Karur Weekly Attendance (${r.weekLabel})*\nStaff Listed: ${r.summary?.totalStaff ?? (r.rows || []).length} | Weekly Avg: ${r.summary?.avgAttendancePct ?? 0}%\n${dayLines}`;
+      this.shareWhatsAppText(msg);
+      return;
+    }
+    this.shareDailyWhatsAppReport(reportType === 'late' ? 'late' : 'daily');
   },
 
   shareDailyWhatsAppReport(mode = 'daily') {

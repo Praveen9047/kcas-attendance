@@ -276,19 +276,66 @@ function getHolidaysMap(startDate, endDate) {
   return { offMap, workingSatMap, rows };
 }
 
-function computeMonthlyPayrollRows({ month, departmentId = '', roleFilter = '', lopLateRule = 'track_only' }) {
-  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || '').trim()) ? String(month).trim() : getIstDate().slice(0, 7);
-  const [yNum, mNum] = cleanMonth.split('-').map(Number);
-  const daysInMonth = new Date(yNum, mNum, 0).getDate();
-  const todayStr = getIstDate();
-  const curMonth = todayStr.slice(0, 7);
-  let lastCountedDay = daysInMonth;
-  if (cleanMonth === curMonth) lastCountedDay = Math.min(daysInMonth, parseInt(todayStr.slice(8, 10), 10));
-  else if (cleanMonth > curMonth) lastCountedDay = 0;
+function addDaysToIsoDate(dateStr, deltaDays) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
 
-  const startDate = `${cleanMonth}-01`;
-  const endDate = `${cleanMonth}-${String(daysInMonth).padStart(2, '0')}`;
+function getIstWeekBounds({ weekStart = '', weekDate = '', weekIso = '', fromDate = '' } = {}) {
+  let anchor = '';
+  const isoMatch = String(weekIso || '').trim().match(/^(\d{4})-W(\d{2})$/i);
+  if (isoMatch) {
+    const year = parseInt(isoMatch[1], 10);
+    const weekNum = parseInt(isoMatch[2], 10);
+    const jan4 = new Date(Date.UTC(year, 0, 4));
+    const jan4Dow = jan4.getUTCDay() === 0 ? 7 : jan4.getUTCDay(); // 1=Mon..7=Sun
+    const week1Mon = new Date(Date.UTC(year, 0, 4 - (jan4Dow - 1)));
+    const targetMon = new Date(week1Mon.getTime() + (weekNum - 1) * 7 * 86400000);
+    anchor = targetMon.toISOString().slice(0, 10);
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(String(weekStart || '').trim())) {
+    anchor = String(weekStart).trim();
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(String(weekDate || '').trim())) {
+    anchor = String(weekDate).trim();
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || '').trim())) {
+    anchor = String(fromDate).trim();
+  } else {
+    anchor = getIstDate();
+  }
+
+  const [y, m, d] = anchor.split('-').map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
+  const diffToMon = dow === 0 ? -6 : (1 - dow);
+  const startDate = addDaysToIsoDate(anchor, diffToMon);
+  const endDate = addDaysToIsoDate(startDate, 6);
+  const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const weekDays = dayNames.map((dayName, idx) => ({
+    dayName,
+    date: addDaysToIsoDate(startDate, idx)
+  }));
+
+  return { startDate, endDate, weekDays };
+}
+
+function enumerateIsoDates(startDate, endDate) {
+  const out = [];
+  let cur = startDate;
+  for (let i = 0; i < 62 && cur <= endDate; i++) {
+    out.push(cur);
+    cur = addDaysToIsoDate(cur, 1);
+  }
+  return out;
+}
+
+function getShortLeaveTag(leaveType) {
+  const map = { casual: 'CL', medical: 'ML', on_duty: 'OD', permission: 'PER', loss_of_pay: 'LOP' };
+  return map[leaveType] || 'LEAVE';
+}
+
+function computeRangePayrollRows({ startDate, endDate, departmentId = '', roleFilter = '', lopLateRule = 'track_only' }) {
+  const todayStr = getIstDate();
   const { offMap } = getHolidaysMap(startDate, endDate);
+  const allDates = enumerateIsoDates(startDate, endDate);
 
   let userSql = `
     SELECT u.id, u.username, u.full_name, u.role, u.designation, u.department_id,
@@ -317,8 +364,8 @@ function computeMonthlyPayrollRows({ month, departmentId = '', roleFilter = '', 
   const attRows = db.prepare(`
     SELECT staff_id, date, check_in_time, check_out_time, status, working_hours
     FROM staff_attendance
-    WHERE date LIKE ?
-  `).all(`${cleanMonth}%`);
+    WHERE date BETWEEN ? AND ?
+  `).all(startDate, endDate);
   const attByStaff = new Map();
   for (const a of attRows) {
     if (!attByStaff.has(a.staff_id)) attByStaff.set(a.staff_id, new Map());
@@ -336,41 +383,92 @@ function computeMonthlyPayrollRows({ month, departmentId = '', roleFilter = '', 
     leavesByStaff.get(l.staff_id).push(l);
   }
 
+  const dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dailyMap = new Map(allDates.map(curDate => {
+    const [y, m, d] = curDate.split('-').map(Number);
+    const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const isSunday = dow === 0;
+    const isHoliday = offMap.has(curDate);
+    return [curDate, {
+      date: curDate,
+      dayName: dayNamesShort[dow],
+      isSunday,
+      isHoliday,
+      isWorkingDay: !isSunday && !isHoliday && curDate <= todayStr,
+      presentCount: 0,
+      lateCount: 0,
+      onLeaveCount: 0,
+      absentCount: 0
+    }];
+  }));
+
+  let elapsedDays = 0;
+  for (const curDate of allDates) {
+    if (curDate <= todayStr) elapsedDays++;
+  }
+
   const rows = users.map(u => {
     const uAtt = attByStaff.get(u.id) || new Map();
     const uLeaves = leavesByStaff.get(u.id) || [];
     let workingDays = 0, presentDays = 0, onTimeDays = 0, lateCount = 0;
     let paidLeaveDays = 0, approvedLopDays = 0, absentDays = 0, holidayCount = 0;
     let totalHours = 0;
+    const dayCodes = {};
 
-    for (let d = 1; d <= lastCountedDay; d++) {
-      const curDate = `${cleanMonth}-${String(d).padStart(2, '0')}`;
-      const dow = new Date(yNum, mNum - 1, d).getDay();
-      if (dow === 0 || offMap.has(curDate)) {
-        holidayCount++;
+    for (const curDate of allDates) {
+      const [y, m, d] = curDate.split('-').map(Number);
+      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      const dName = dayNamesShort[dow];
+      const dayBucket = dailyMap.get(curDate);
+      const att = uAtt.get(curDate);
+      const activeLeave = uLeaves.find(l => curDate >= l.from_date && curDate <= l.to_date);
+
+      if (curDate > todayStr) {
+        if (dow === 0) dayCodes[dName] = 'SUN';
+        else if (offMap.has(curDate)) dayCodes[dName] = 'HOL';
+        else if (activeLeave) dayCodes[dName] = getShortLeaveTag(activeLeave.leave_type);
+        else dayCodes[dName] = '-';
         continue;
       }
+
+      if (dow === 0 || offMap.has(curDate)) {
+        holidayCount++;
+        dayCodes[dName] = offMap.has(curDate) ? 'HOL' : 'SUN';
+        continue;
+      }
+
       workingDays++;
-      const att = uAtt.get(curDate);
       if (att && att.check_in_time) {
         presentDays++;
         totalHours += Number(att.working_hours || 0);
-        if (att.status === 'late') lateCount++;
-        else onTimeDays++;
-      } else {
-        const activeLeave = uLeaves.find(l => curDate >= l.from_date && curDate <= l.to_date);
-        if (activeLeave) {
-          if (activeLeave.leave_type === 'loss_of_pay') approvedLopDays++;
-          else paidLeaveDays++;
-        } else if (curDate < todayStr) {
-          absentDays++;
+        if (att.status === 'late') {
+          lateCount++;
+          dayCodes[dName] = `L (${att.check_in_time})`;
+          if (dayBucket) { dayBucket.presentCount++; dayBucket.lateCount++; }
+        } else {
+          onTimeDays++;
+          dayCodes[dName] = `P (${att.check_in_time})`;
+          if (dayBucket) dayBucket.presentCount++;
         }
+      } else if (activeLeave) {
+        if (activeLeave.leave_type === 'loss_of_pay') approvedLopDays++;
+        else paidLeaveDays++;
+        dayCodes[dName] = getShortLeaveTag(activeLeave.leave_type);
+        if (dayBucket) dayBucket.onLeaveCount++;
+      } else if (curDate < todayStr) {
+        absentDays++;
+        dayCodes[dName] = 'ABS';
+        if (dayBucket) dayBucket.absentCount++;
+      } else {
+        dayCodes[dName] = 'NOT_IN';
       }
     }
 
     const latePenaltyDays = lopLateRule === '3_lates_half_day' ? (Math.floor(lateCount / 3) * 0.5) : 0;
     const lopDays = Math.round((approvedLopDays + absentDays + latePenaltyDays) * 100) / 100;
     const payableDays = Math.max(0, Math.round((workingDays - lopDays) * 100) / 100);
+    const totalLeaves = paidLeaveDays + approvedLopDays;
+    const attendancePct = workingDays > 0 ? Math.min(100, Math.round((presentDays / workingDays) * 100)) : 0;
 
     return {
       staffId: u.id,
@@ -386,21 +484,48 @@ function computeMonthlyPayrollRows({ month, departmentId = '', roleFilter = '', 
       lateCount,
       paidLeaveDays,
       approvedLopDays,
+      totalLeaves,
       absentDays,
       holidayCount,
       latePenaltyDays,
       lopDays,
       payableDays,
-      totalHours: Math.round(totalHours * 100) / 100
+      attendancePct,
+      totalHours: Math.round(totalHours * 100) / 100,
+      dayCodes
     };
   });
 
+  const dailyBreakdown = allDates.map(dt => {
+    const b = dailyMap.get(dt);
+    const totalStaffCount = users.length;
+    const pct = b.isWorkingDay && totalStaffCount > 0 ? Math.round((b.presentCount / totalStaffCount) * 100) : 0;
+    return { ...b, totalStaff: totalStaffCount, attendancePct: pct };
+  });
+
+  return {
+    startDate,
+    endDate,
+    elapsedDays,
+    lopLateRule,
+    dailyBreakdown,
+    rows
+  };
+}
+
+function computeMonthlyPayrollRows({ month, departmentId = '', roleFilter = '', lopLateRule = 'track_only' }) {
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || '').trim()) ? String(month).trim() : getIstDate().slice(0, 7);
+  const [yNum, mNum] = cleanMonth.split('-').map(Number);
+  const daysInMonth = new Date(yNum, mNum, 0).getDate();
+  const startDate = `${cleanMonth}-01`;
+  const endDate = `${cleanMonth}-${String(daysInMonth).padStart(2, '0')}`;
+  const res = computeRangePayrollRows({ startDate, endDate, departmentId, roleFilter, lopLateRule });
   return {
     month: cleanMonth,
     daysInMonth,
-    elapsedDays: lastCountedDay,
+    elapsedDays: res.elapsedDays,
     lopLateRule,
-    rows
+    rows: res.rows
   };
 }
 
@@ -689,7 +814,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.3.0', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.3.1', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -2038,6 +2163,37 @@ const server = http.createServer(async (req, res) => {
             };
           });
 
+          // Weekly Department Attendance Report (Current IST Week Mon-Sun)
+          const hodWeekBounds = getIstWeekBounds({ weekDate: today });
+          const hodWeekRangeData = computeRangePayrollRows({
+            startDate: hodWeekBounds.startDate,
+            endDate: hodWeekBounds.endDate,
+            departmentId: dept.id,
+            roleFilter: 'teaching'
+          });
+          const staffIdsInDept = new Set(staffList.map(st => st.id));
+          const weeklyReport = hodWeekRangeData.rows
+            .filter(r => staffIdsInDept.has(r.staffId))
+            .map(r => ({
+              staff_id: r.staffId,
+              username: r.username,
+              full_name: r.fullName,
+              designation: r.designation,
+              working_days: r.workingDays,
+              present_days: r.presentDays,
+              late_days: r.lateCount,
+              leave_days: r.totalLeaves,
+              absent_days: r.absentDays,
+              attendance_rate: r.attendancePct,
+              total_hours: r.totalHours,
+              dayCodes: r.dayCodes
+            }));
+          const weeklyRange = {
+            weekStart: hodWeekBounds.startDate,
+            weekEnd: hodWeekBounds.endDate,
+            label: `${hodWeekBounds.startDate} to ${hodWeekBounds.endDate}`
+          };
+
           const metricsObj = {
             totalStaff,
             total_staff: totalStaff,
@@ -2081,6 +2237,8 @@ const server = http.createServer(async (req, res) => {
             deptLeaves,
             monthlyReport,
             monthly_report: monthlyReport,
+            weeklyReport,
+            weeklyRange,
             activeLeaves,
             todayHoliday,
             todaySubstitutions
@@ -4195,6 +4353,61 @@ const server = http.createServer(async (req, res) => {
             }
           };
 
+          if (reportType === 'weekly') {
+            const weekStartParam = parsedUrl.searchParams.get('week_start') || '';
+            const weekDateParam = parsedUrl.searchParams.get('week_date') || '';
+            const weekIsoParam = parsedUrl.searchParams.get('week') || '';
+            const bounds = getIstWeekBounds({
+              weekStart: weekStartParam,
+              weekDate: weekDateParam,
+              weekIso: weekIsoParam,
+              fromDate: fromDate || ''
+            });
+            const weeklyData = computeRangePayrollRows({
+              startDate: bounds.startDate,
+              endDate: bounds.endDate,
+              departmentId: deptId,
+              roleFilter,
+              lopLateRule
+            });
+            const mapped = weeklyData.rows.map(r => ({
+              'Staff ID': r.username,
+              'Faculty Name': r.fullName,
+              Role: String(r.role || '').toUpperCase(),
+              Department: r.departmentName,
+              Week: `${bounds.startDate} to ${bounds.endDate}`,
+              Mon: r.dayCodes.Mon || '-',
+              Tue: r.dayCodes.Tue || '-',
+              Wed: r.dayCodes.Wed || '-',
+              Thu: r.dayCodes.Thu || '-',
+              Fri: r.dayCodes.Fri || '-',
+              Sat: r.dayCodes.Sat || '-',
+              Sun: r.dayCodes.Sun || '-',
+              'Working Days': r.workingDays,
+              'Present Days': r.presentDays,
+              'Late Count': r.lateCount,
+              Leaves: r.totalLeaves,
+              'Absent Days': r.absentDays,
+              'Attendance %': `${r.attendancePct}%`,
+              'Total Hours': r.totalHours
+            }));
+            const avgAttendancePct = weeklyData.rows.length > 0
+              ? Math.round(weeklyData.rows.reduce((sum, r) => sum + r.attendancePct, 0) / weeklyData.rows.length)
+              : 0;
+            return {
+              reportType,
+              weekStart: bounds.startDate,
+              weekEnd: bounds.endDate,
+              weekLabel: `${bounds.startDate} to ${bounds.endDate}`,
+              dailyBreakdown: weeklyData.dailyBreakdown,
+              summary: {
+                totalStaff: weeklyData.rows.length,
+                avgAttendancePct
+              },
+              rows: mapped
+            };
+          }
+
           if (reportType === 'monthly' || reportType === 'lop') {
             const mKey = month || getIstDate().slice(0, 7);
             const payroll = computeMonthlyPayrollRows({ month: mKey, departmentId: deptId, roleFilter, lopLateRule });
@@ -4333,7 +4546,8 @@ const server = http.createServer(async (req, res) => {
         // Export Staff, Support Staff & HOD Attendance / Payroll Reports to CSV / Excel
         if (pathname === '/api/admin/reports/export' && req.method === 'GET') {
           const format = parsedUrl.searchParams.get('format') || 'csv';
-          const { reportType, rows } = buildAdminReportData();
+          const reportData = buildAdminReportData();
+          const { reportType, rows } = reportData;
 
           const headers = rows.length > 0
             ? Object.keys(rows[0])
@@ -4349,12 +4563,16 @@ const server = http.createServer(async (req, res) => {
 
           logAudit(auth.id, auth.username, 'EXPORT_REPORT', 'reports', rows.length, `Exported ${rows.length} ${reportType} records`, clientIp);
 
+          const periodSubtitle = reportData.weekLabel
+            ? ` • Week: ${reportData.weekLabel}`
+            : (reportData.month ? ` • Month: ${reportData.month}` : '');
+
           if (format === 'excel') {
             res.writeHead(200, {
               'Content-Type': 'application/vnd.ms-excel; charset=utf-8',
               'Content-Disposition': `attachment; filename="kcas_${reportType}_report_${Date.now()}.xls"`
             });
-            let htmlTable = `<html><head><meta charset="utf-8"></head><body><h2>Krishna College of Arts and Science (KCAS)</h2><h3>Attendance Report Export (${reportType.toUpperCase()})</h3><table border="1"><tr>`;
+            let htmlTable = `<html><head><meta charset="utf-8"></head><body><h2>Krishna College of Arts and Science (KCAS)</h2><h3>Attendance Report Export (${reportType.toUpperCase()}${periodSubtitle})</h3><table border="1"><tr>`;
             headers.forEach(h => htmlTable += `<th style="background:#B91C1C;color:#fff;">${h}</th>`);
             htmlTable += `</tr>`;
             for (const row of rows) {

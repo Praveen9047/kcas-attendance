@@ -569,7 +569,7 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.3.0', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.3.1', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('lop_late_rule', 'track_only', 'Monthly LOP rule for late check-ins (track_only or 3_lates_half_day)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('bus_speed_limit_kmh', '60', 'Protrack Bus GPS overspeed alert threshold in km/h')").run();
