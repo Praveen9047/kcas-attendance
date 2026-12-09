@@ -276,6 +276,99 @@ function getHolidaysMap(startDate, endDate) {
   return { offMap, workingSatMap, rows };
 }
 
+const geoAddressCache = new Map();
+
+function buildInstantLocationLabel(lat, lng, distMeters, settings = {}) {
+  const campusRadius = parseInt(settings.campus_radius_meters || '100', 10) || 100;
+  const campusAddr = settings.college_address || 'Palayam Road, Karur, Tamil Nadu 621301';
+  if (Number.isFinite(distMeters) && distMeters <= campusRadius + 50) {
+    return `${distMeters}m from KCAS Center • ${campusAddr}`;
+  }
+  if (Number.isFinite(distMeters)) {
+    const kmStr = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(2)} km` : `${distMeters}m`;
+    return `${kmStr} from KCAS (${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)})`;
+  }
+  return `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`;
+}
+
+async function enrichAttendanceLocationAddress(staffId, dateStr, kind, lat, lng, distMeters, settings = {}) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !staffId || !dateStr) return;
+  const col = kind === 'checkout' ? 'check_out_address' : 'check_in_address';
+  const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const campusTag = Number.isFinite(distMeters) ? ` (${distMeters}m from KCAS)` : '';
+
+  const applyUpdate = (addrText) => {
+    try {
+      db.prepare(`UPDATE staff_attendance SET ${col} = ? WHERE staff_id = ? AND date = ?`).run(addrText, staffId, dateStr);
+    } catch {}
+  };
+
+  if (geoAddressCache.has(cacheKey)) {
+    applyUpdate(`${geoAddressCache.get(cacheKey)}${campusTag}`);
+    return;
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`;
+    const resp = await fetch(url, {
+      headers: { 'User-Agent': 'KCAS-Attendance/1.3.2 (Krishna College Karur)' },
+      signal: AbortSignal.timeout(2200)
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const addr = data && data.address ? data.address : {};
+    const parts = [
+      addr.road || addr.amenity || addr.building || addr.suburb || addr.neighbourhood,
+      addr.village || addr.town || addr.city_district || addr.city,
+      addr.state_district || addr.state,
+      addr.postcode
+    ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+    const formatted = parts.length > 0
+      ? parts.slice(0, 4).join(', ')
+      : (data.display_name ? String(data.display_name).split(',').slice(0, 3).join(', ').trim() : '');
+    if (formatted) {
+      if (geoAddressCache.size > 500) geoAddressCache.clear();
+      geoAddressCache.set(cacheKey, formatted);
+      applyUpdate(`${formatted}${campusTag}`);
+    }
+  } catch {}
+}
+
+function enrichPunchLocationFields(row, campusLat, campusLng, settings = {}) {
+  if (!row) return row;
+  const checkInDist = (row.check_in_lat != null && row.check_in_lng != null)
+    ? getDistanceInMeters(Number(row.check_in_lat), Number(row.check_in_lng), campusLat, campusLng)
+    : null;
+  const checkOutDist = (row.check_out_lat != null && row.check_out_lng != null)
+    ? getDistanceInMeters(Number(row.check_out_lat), Number(row.check_out_lng), campusLat, campusLng)
+    : null;
+  const fallbackInAddr = (row.check_in_lat != null && row.check_in_lng != null)
+    ? buildInstantLocationLabel(Number(row.check_in_lat), Number(row.check_in_lng), checkInDist, settings)
+    : null;
+  const fallbackOutAddr = (row.check_out_lat != null && row.check_out_lng != null)
+    ? buildInstantLocationLabel(Number(row.check_out_lat), Number(row.check_out_lng), checkOutDist, settings)
+    : null;
+  return {
+    ...row,
+    check_in_distance_m: checkInDist,
+    check_out_distance_m: checkOutDist,
+    check_in_address: row.check_in_address || fallbackInAddr,
+    check_out_address: row.check_out_address || fallbackOutAddr
+  };
+}
+
+function parseOptionalAccuracyMeters(rawVal) {
+  if (rawVal == null || rawVal === '') return null;
+  const n = Number(rawVal);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+
+function parseLocationSource(rawSrc) {
+  const s = typeof rawSrc === 'string' ? rawSrc.trim().toLowerCase() : '';
+  if (['gps_high', 'network_wifi', 'campus_fallback', 'gps'].includes(s)) return s;
+  return 'gps';
+}
+
 function addDaysToIsoDate(dateStr, deltaDays) {
   const [y, m, d] = String(dateStr).split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
@@ -814,7 +907,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.3.1', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.3.2', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -1449,19 +1542,26 @@ const server = http.createServer(async (req, res) => {
             ? `Late check-in at ${timeDisplay} (+${lateMinutes} mins past ${shiftCutoffDisp} cutoff • ${userShift.shiftName})`
             : `Check-in at ${timeDisplay} (On-Time within ${shiftStartDisp} - ${shiftCutoffDisp} • ${userShift.shiftName})`;
 
+          const checkInAccuracy = parseOptionalAccuracyMeters(body.accuracy);
+          const checkInSource = parseLocationSource(body.locationSource);
+          const checkInAddress = buildInstantLocationLabel(parsedLat, parsedLng, dist, settings);
+
           if (existing) {
             db.prepare(`
               UPDATE staff_attendance 
               SET check_in_time = ?, check_in_photo = ?, check_in_lat = ?, check_in_lng = ?,
+                  check_in_address = ?, check_in_accuracy_m = ?, check_in_source = ?,
                   check_in_gps_verified = 1, check_in_face_verified = 1, status = ?, notes = ? 
               WHERE id = ?
-            `).run(time, photo, parsedLat, parsedLng, status, checkInNote, existing.id);
+            `).run(time, photo, parsedLat, parsedLng, checkInAddress, checkInAccuracy, checkInSource, status, checkInNote, existing.id);
           } else {
             db.prepare(`
-              INSERT INTO staff_attendance (staff_id, date, check_in_time, check_in_photo, check_in_lat, check_in_lng, check_in_gps_verified, check_in_face_verified, status, notes)
-              VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
-            `).run(auth.id, today, time, photo, parsedLat, parsedLng, status, checkInNote);
+              INSERT INTO staff_attendance (staff_id, date, check_in_time, check_in_photo, check_in_lat, check_in_lng, check_in_address, check_in_accuracy_m, check_in_source, check_in_gps_verified, check_in_face_verified, status, notes)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+            `).run(auth.id, today, time, photo, parsedLat, parsedLng, checkInAddress, checkInAccuracy, checkInSource, status, checkInNote);
           }
+
+          enrichAttendanceLocationAddress(auth.id, today, 'checkin', parsedLat, parsedLng, dist, settings).catch(() => {});
 
           // Insert Notification
           try {
@@ -1490,7 +1590,15 @@ const server = http.createServer(async (req, res) => {
             status,
             lateMinutes,
             shift: userShift,
-            distanceMeters: dist
+            distanceMeters: dist,
+            location: {
+              latitude: parsedLat,
+              longitude: parsedLng,
+              distanceMeters: dist,
+              accuracyMeters: checkInAccuracy,
+              locationSource: checkInSource,
+              address: checkInAddress
+            }
           });
         }
 
@@ -1539,12 +1647,19 @@ const server = http.createServer(async (req, res) => {
             db.prepare('UPDATE users SET photo_url = ? WHERE id = ?').run(photo, auth.id);
           }
 
+          const checkOutAccuracy = parseOptionalAccuracyMeters(body.accuracy);
+          const checkOutSource = parseLocationSource(body.locationSource);
+          const checkOutAddress = buildInstantLocationLabel(parsedLat, parsedLng, dist, settings);
+
           db.prepare(`
             UPDATE staff_attendance 
             SET check_out_time = ?, check_out_photo = ?, check_out_lat = ?, check_out_lng = ?,
+                check_out_address = ?, check_out_accuracy_m = ?, check_out_source = ?,
                 check_out_gps_verified = 1, check_out_face_verified = 1, working_hours = ?
             WHERE id = ?
-          `).run(time, photo, parsedLat, parsedLng, workingHours, existing.id);
+          `).run(time, photo, parsedLat, parsedLng, checkOutAddress, checkOutAccuracy, checkOutSource, workingHours, existing.id);
+
+          enrichAttendanceLocationAddress(auth.id, today, 'checkout', parsedLat, parsedLng, dist, settings).catch(() => {});
 
           // Insert Notification
           try {
@@ -1561,7 +1676,15 @@ const server = http.createServer(async (req, res) => {
             message: `Biometric Face Verified! Check-out recorded at ${formatTime12Hr(time)}. Total hours logged: ${workingHours} hrs.`,
             checkOutTime: time,
             workingHours,
-            distanceMeters: dist
+            distanceMeters: dist,
+            location: {
+              latitude: parsedLat,
+              longitude: parsedLng,
+              distanceMeters: dist,
+              accuracyMeters: checkOutAccuracy,
+              locationSource: checkOutSource,
+              address: checkOutAddress
+            }
           });
         }
 
@@ -2035,6 +2158,10 @@ const server = http.createServer(async (req, res) => {
             WHERE u.id = ?
           `).get(auth.id);
 
+          const hodSettings = getSettings();
+          const hodCampusLat = parseFloat(hodSettings.campus_latitude || '10.730227');
+          const hodCampusLng = parseFloat(hodSettings.campus_longitude || '78.222307');
+
           // Department Staff
           const rawStaffList = db.prepare(`
             SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.designation,
@@ -2042,7 +2169,9 @@ const server = http.createServer(async (req, res) => {
                    u.photo_url, u.photo_url as profile_photo, u.is_active,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status,
                    sa.status as attendance_status,
-                   sa.check_in_gps_verified, sa.check_in_face_verified
+                   sa.check_in_gps_verified, sa.check_in_face_verified,
+                   sa.check_in_lat, sa.check_in_lng, sa.check_in_address, sa.check_in_accuracy_m, sa.check_in_source,
+                   sa.check_out_lat, sa.check_out_lng, sa.check_out_address, sa.check_out_accuracy_m, sa.check_out_source
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
@@ -2051,7 +2180,7 @@ const server = http.createServer(async (req, res) => {
           `).all(today, dept.id);
 
           const staffList = rawStaffList.map(s => ({
-            ...s,
+            ...enrichPunchLocationFields(s, hodCampusLat, hodCampusLng, hodSettings),
             late_minutes: s.attendance_status === 'late' ? getLateMinutes(s.check_in_time) : 0,
             check_in_time_12hr: s.check_in_time ? formatTime12Hr(s.check_in_time) : null
           }));
@@ -2650,15 +2779,20 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           success: true,
           date,
+          campus: {
+            latitude: campusLat,
+            longitude: campusLng,
+            radiusMeters: parseInt(settings.campus_radius_meters || '100', 10) || 100,
+            name: settings.college_name || 'Krishna College of Arts and Science (KCAS)',
+            address: settings.college_address || 'Palayam Road, Karur, Tamil Nadu 621301'
+          },
           user: { ...userRow, role: normalizeUserRole(userRow.role), shiftName: shiftInfo.shiftName },
           shift: shiftInfo,
           attendance: attRow ? {
-            ...attRow,
+            ...enrichPunchLocationFields(attRow, campusLat, campusLng, settings),
             check_in_time_12hr: attRow.check_in_time ? formatTime12Hr(attRow.check_in_time) : null,
             check_out_time_12hr: attRow.check_out_time ? formatTime12Hr(attRow.check_out_time) : null,
-            late_minutes: attRow.status === 'late' ? getLateMinutes(attRow.check_in_time, shiftInfo.cutoffTime, shiftInfo.isNightShift) : 0,
-            check_in_distance_m: checkInDist,
-            check_out_distance_m: checkOutDist
+            late_minutes: attRow.status === 'late' ? getLateMinutes(attRow.check_in_time, shiftInfo.cutoffTime, shiftInfo.isNightShift) : 0
           } : null
         });
       }
@@ -3021,6 +3155,11 @@ const server = http.createServer(async (req, res) => {
           `).all(today);
           const onLeave = onLeaveRows.length;
 
+          const admSettings = getSettings();
+          const admCampusLat = parseFloat(admSettings.campus_latitude || '10.730227');
+          const admCampusLng = parseFloat(admSettings.campus_longitude || '78.222307');
+          const admCampusRadius = parseInt(admSettings.campus_radius_meters || '100', 10) || 100;
+
           // Today's Check-ins across Faculty, HOD, Principal & Vice Principal
           const rawStaffCheckIns = db.prepare(`
             SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, u.shift_id,
@@ -3028,7 +3167,8 @@ const server = http.createServer(async (req, res) => {
                    sh.name as shift_name, sh.cutoff_time as shift_cutoff, sh.is_night_shift as shift_is_night,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
                    sa.check_in_gps_verified, sa.check_in_face_verified,
-                   sa.check_in_lat, sa.check_in_lng,
+                   sa.check_in_lat, sa.check_in_lng, sa.check_in_address, sa.check_in_accuracy_m, sa.check_in_source,
+                   sa.check_out_lat, sa.check_out_lng, sa.check_out_address, sa.check_out_accuracy_m, sa.check_out_source,
                    CASE WHEN sa.check_in_photo IS NOT NULL AND sa.check_in_photo != '' THEN 1 ELSE 0 END as has_check_in_photo,
                    CASE WHEN sa.check_out_photo IS NOT NULL AND sa.check_out_photo != '' THEN 1 ELSE 0 END as has_check_out_photo
             FROM users u
@@ -3061,7 +3201,8 @@ const server = http.createServer(async (req, res) => {
                    sh.name as shift_name, sh.cutoff_time as shift_cutoff, sh.is_night_shift as shift_is_night,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
                    sa.check_in_gps_verified, sa.check_in_face_verified,
-                   sa.check_in_lat, sa.check_in_lng,
+                   sa.check_in_lat, sa.check_in_lng, sa.check_in_address, sa.check_in_accuracy_m, sa.check_in_source,
+                   sa.check_out_lat, sa.check_out_lng, sa.check_out_address, sa.check_out_accuracy_m, sa.check_out_source,
                    CASE WHEN sa.check_in_photo IS NOT NULL AND sa.check_in_photo != '' THEN 1 ELSE 0 END as has_check_in_photo,
                    CASE WHEN sa.check_out_photo IS NOT NULL AND sa.check_out_photo != '' THEN 1 ELSE 0 END as has_check_out_photo
             FROM users u
@@ -3074,7 +3215,7 @@ const server = http.createServer(async (req, res) => {
           `).all(today);
 
           const supportStaffCheckIns = rawSupportCheckIns.map(c => ({
-            ...c,
+            ...enrichPunchLocationFields(c, admCampusLat, admCampusLng, admSettings),
             on_leave_today: supportOnLeaveIds.has(c.id),
             late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time, c.shift_cutoff || '10:10', Boolean(c.shift_is_night)) : 0,
             check_in_time_12hr: c.check_in_time ? formatTime12Hr(c.check_in_time) : null
@@ -3108,7 +3249,7 @@ const server = http.createServer(async (req, res) => {
           `).all(today);
 
           const staffCheckIns = rawStaffCheckIns.map(c => ({
-            ...c,
+            ...enrichPunchLocationFields(c, admCampusLat, admCampusLng, admSettings),
             late_minutes: c.status === 'late' ? getLateMinutes(c.check_in_time, c.shift_cutoff || '10:10', Boolean(c.shift_is_night)) : 0,
             check_in_time_12hr: c.check_in_time ? formatTime12Hr(c.check_in_time) : null
           }));
@@ -3233,6 +3374,13 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, {
             success: true,
             today,
+            campus: {
+              latitude: admCampusLat,
+              longitude: admCampusLng,
+              radiusMeters: admCampusRadius,
+              name: admSettings.college_name || 'Krishna College of Arts and Science (KCAS)',
+              address: admSettings.college_address || 'Palayam Road, Karur, Tamil Nadu 621301'
+            },
             stats: {
               totalStaff: staffCount,
               total_staff: staffCount,

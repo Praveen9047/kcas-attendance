@@ -158,17 +158,17 @@ const API = {
     return this.request('/api/staff/dashboard');
   },
 
-  async staffCheckIn(photo, latitude, longitude) {
+  async staffCheckIn(photo, latitude, longitude, extra = {}) {
     return this.request('/api/staff/check-in', {
       method: 'POST',
-      body: JSON.stringify({ photo, latitude, longitude })
+      body: JSON.stringify({ photo, latitude, longitude, ...extra })
     });
   },
 
-  async staffCheckOut(photo, latitude, longitude) {
+  async staffCheckOut(photo, latitude, longitude, extra = {}) {
     return this.request('/api/staff/check-out', {
       method: 'POST',
-      body: JSON.stringify({ photo, latitude, longitude })
+      body: JSON.stringify({ photo, latitude, longitude, ...extra })
     });
   },
 

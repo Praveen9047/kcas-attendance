@@ -1413,33 +1413,45 @@ const App = {
   },
 
   acquireCampusGps() {
+    const onGeoSuccess = (pos, source) => {
+      this.capturedGpsCoords = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null,
+        locationSource: source
+      };
+      this.verifyCampusDistance(pos.coords.latitude, pos.coords.longitude, this.capturedGpsCoords.accuracy);
+    };
+    const onGeoFallback = () => {
+      this.capturedGpsCoords = {
+        latitude: this.CAMPUS_LAT,
+        longitude: this.CAMPUS_LNG,
+        accuracy: null,
+        locationSource: 'campus_fallback'
+      };
+      this.isOutsideCampus = false;
+      const gpsEl = document.getElementById('faceAuthGpsStatus');
+      if (gpsEl) gpsEl.innerHTML = `<span style="color:#059669;">✓ KCAS Campus GPS Active (PIN: 621301 • ${this.CAMPUS_LAT.toFixed(5)}, ${this.CAMPUS_LNG.toFixed(5)})</span>`;
+    };
+
     if ('geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          this.capturedGpsCoords = {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude
-          };
-          this.verifyCampusDistance(pos.coords.latitude, pos.coords.longitude);
-        },
+        (pos) => onGeoSuccess(pos, 'gps_high'),
         () => {
-          this.capturedGpsCoords = {
-            latitude: this.CAMPUS_LAT,
-            longitude: this.CAMPUS_LNG
-          };
-          this.isOutsideCampus = false;
-          const gpsEl = document.getElementById('faceAuthGpsStatus');
-          if (gpsEl) gpsEl.innerHTML = `<span style="color:#059669;">✓ KCAS Campus GPS Active (PIN: 621301)</span>`;
+          navigator.geolocation.getCurrentPosition(
+            (pos) => onGeoSuccess(pos, 'network_wifi'),
+            onGeoFallback,
+            { enableHighAccuracy: false, timeout: 6000, maximumAge: 30000 }
+          );
         },
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 }
+        { enableHighAccuracy: true, timeout: 9000, maximumAge: 10000 }
       );
     } else {
-      this.capturedGpsCoords = { latitude: this.CAMPUS_LAT, longitude: this.CAMPUS_LNG };
-      this.isOutsideCampus = false;
+      onGeoFallback();
     }
   },
 
-  verifyCampusDistance(lat, lng) {
+  verifyCampusDistance(lat, lng, accuracyMeters = null) {
     const toRad = x => x * Math.PI / 180;
     const R = 6371000;
     const dLat = toRad(lat - this.CAMPUS_LAT);
@@ -1449,14 +1461,15 @@ const App = {
               Math.sin(dLng / 2) * Math.sin(dLng / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     const distanceMeters = Math.round(R * c);
+    const accTag = accuracyMeters != null ? ` • ±${accuracyMeters}m` : '';
 
     const gpsEl = document.getElementById('faceAuthGpsStatus');
     if (distanceMeters <= this.CAMPUS_RADIUS_METERS) {
       this.isOutsideCampus = false;
-      if (gpsEl) gpsEl.innerHTML = `<span style="color:#059669;">✓ Verified inside campus (${distanceMeters}m from KCAS Center)</span>`;
+      if (gpsEl) gpsEl.innerHTML = `<span style="color:#059669;">✓ Verified inside campus (${distanceMeters}m from KCAS Center${accTag}) • ${lat.toFixed(5)}, ${lng.toFixed(5)}</span>`;
     } else {
       this.isOutsideCampus = true;
-      if (gpsEl) gpsEl.innerHTML = `<span style="color:#DC2626;">⚠️ Outside ${this.CAMPUS_RADIUS_METERS}m Campus Radius (${distanceMeters}m away). Attendance restricted to KCAS campus.</span>`;
+      if (gpsEl) gpsEl.innerHTML = `<span style="color:#DC2626;">⚠️ Outside ${this.CAMPUS_RADIUS_METERS}m Campus Radius (${distanceMeters}m away${accTag}). Attendance restricted to KCAS campus.</span>`;
     }
   },
 
@@ -1580,12 +1593,16 @@ const App = {
     try {
       const lat = this.capturedGpsCoords ? this.capturedGpsCoords.latitude : this.CAMPUS_LAT;
       const lng = this.capturedGpsCoords ? this.capturedGpsCoords.longitude : this.CAMPUS_LNG;
+      const locMeta = {
+        accuracy: this.capturedGpsCoords ? this.capturedGpsCoords.accuracy : null,
+        locationSource: this.capturedGpsCoords ? this.capturedGpsCoords.locationSource : 'gps'
+      };
 
       if (this.faceAuthMode === 'checkin') {
-        const res = await API.staffCheckIn(this.capturedFaceBase64, lat, lng);
+        const res = await API.staffCheckIn(this.capturedFaceBase64, lat, lng, locMeta);
         this.showToast(res.message || 'Check-In verified & recorded successfully!', 'success');
       } else {
-        const res = await API.staffCheckOut(this.capturedFaceBase64, lat, lng);
+        const res = await API.staffCheckOut(this.capturedFaceBase64, lat, lng, locMeta);
         this.showToast(res.message || 'Check-Out verified & recorded successfully!', 'success');
       }
 
@@ -1751,12 +1768,15 @@ const App = {
       return;
     }
 
+    this._punchCacheById = this._punchCacheById || {};
     tbody.innerHTML = staffList.map(s => {
+      this._punchCacheById[s.id] = s;
       const st = s.status || s.attendance_status || (s.check_in_time ? 'present' : 'not_checked_in');
       const isLate = st === 'late';
       const checkInDisp = s.check_in_time ? this.formatTime(s.check_in_time) : '';
       const lateMins = s.late_minutes ?? (isLate ? this.getLateMinutes(s.check_in_time) : 0);
       const lateDur = this.formatLateDuration(lateMins);
+      const locHtml = this.buildLocationChipsHtml(s);
       return `
         <tr style="cursor:pointer;" onclick="App.openAttendanceProofModal(${s.id})">
           <td>
@@ -1774,7 +1794,7 @@ const App = {
           </td>
           <td>${s.check_out_time ? this.formatTime(s.check_out_time) : '<span style="color:#94A3B8;">--:--</span>'}</td>
           <td style="font-size:11px;">
-            ${s.check_in_gps_verified ? '<span style="color:#059669;">✓ 100m Campus</span>' : '<span style="color:#94A3B8;">Pending</span>'}
+            ${locHtml || (s.check_in_gps_verified ? '<span style="color:#059669;">✓ 100m Campus</span>' : '<span style="color:#94A3B8;">Pending</span>')}
           </td>
           <td style="font-size:11px;">
             ${s.check_in_face_verified ? '<span style="color:#059669;">✓ Verified</span>' : '<span style="color:#94A3B8;">Pending</span>'}
@@ -2023,8 +2043,19 @@ const App = {
       setMetric('adminMetricWorkingNow', st.staffCurrentlyWorking ?? st.currently_working ?? 0);
 
       this.adminTodayStr = data.today || '';
+      this.adminCampusConfig = data.campus || {
+        latitude: this.CAMPUS_LAT,
+        longitude: this.CAMPUS_LNG,
+        radiusMeters: this.CAMPUS_RADIUS_METERS,
+        name: 'Krishna College of Arts and Science (KCAS)',
+        address: 'Palayam Road, Karur, Tamil Nadu 621301'
+      };
       this.adminCheckInsCache = data.staffCheckIns || data.staff_attendance_today || [];
       this.adminSupportCheckInsCache = data.supportStaffCheckIns || [];
+      this._punchCacheById = {};
+      [...this.adminCheckInsCache, ...this.adminSupportCheckInsCache].forEach(c => {
+        if (c && c.id) this._punchCacheById[c.id] = c;
+      });
       this.adminSupportStats = data.supportStats || {};
       this.adminLateCheckInsCache = data.lateCheckIns || [];
       this.adminOnLeaveListCache = data.onLeaveList || [];
@@ -2361,6 +2392,7 @@ const App = {
           ? `💼 WORKING • IN ${inDisp}`
           : (isLate ? `⏰ LATE • ${inDisp}` : `✓ IN ${inDisp}`);
         rightBadgeHtml = `<span class="status-badge ${badgeCls}">${this.escapeHtml(statusText)}</span>`;
+        const metricLocChips = this.buildLocationChipsHtml(item);
         extraMetaHtml = `
           <div style="font-size:11px; color:#475569; margin-top:4px; display:flex; flex-wrap:wrap; gap:8px;">
             <span><strong>In:</strong> ${this.escapeHtml(inDisp)}</span>
@@ -2368,6 +2400,7 @@ const App = {
             <span><strong>Out:</strong> ${outDisp ? this.escapeHtml(outDisp) : 'Working Now'}</span>
             <span style="color:#059669;">${item.check_in_gps_verified ? '✓ 100m GPS' : 'GPS'} • ${item.check_in_face_verified ? '✓ Face' : 'Face'}</span>
           </div>
+          ${metricLocChips ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:6px;">${metricLocChips}</div>` : ''}
         `;
       } else if (leaveIds.has(item.id)) {
         rightBadgeHtml = `<span class="status-badge" style="background:#EFF6FF; color:#1D4ED8;">🏖️ ON LEAVE</span>`;
@@ -2395,6 +2428,37 @@ const App = {
     }).join('');
   },
 
+  formatLocationSourceLabel(src) {
+    const s = String(src || '').toLowerCase();
+    if (s === 'gps_high') return 'Live Phone GPS';
+    if (s === 'network_wifi') return 'Wi-Fi / Tower Location';
+    if (s === 'campus_fallback') return 'Campus Terminal Default';
+    return 'Verified GPS';
+  },
+
+  formatShortPlaceText(addr, distMeters) {
+    const distTag = distMeters != null ? `${distMeters}m` : 'GPS';
+    if (!addr) return distTag;
+    const clean = String(addr).replace(/\s*\(\d+m from KCAS\)\s*$/i, '').split('•')[0].trim();
+    const shortPart = clean.split(',').slice(0, 2).join(', ').trim();
+    if (!shortPart || /^\d+m from KCAS/i.test(shortPart)) return `${distTag} • Campus`;
+    return `${distTag} • ${shortPart.slice(0, 22)}`;
+  },
+
+  buildLocationChipsHtml(item) {
+    if (!item) return '';
+    const chips = [];
+    if (item.check_in_lat != null && item.check_in_lng != null) {
+      const label = this.formatShortPlaceText(item.check_in_address, item.check_in_distance_m);
+      chips.push(`<button type="button" class="loc-chip-btn" onclick="event.stopPropagation(); App.openLocationMapModal(${item.id}, 'checkin')" title="Tap to open Check-In Map &amp; Exact Location">📍 In: ${this.escapeHtml(label)}</button>`);
+    }
+    if (item.check_out_lat != null && item.check_out_lng != null) {
+      const outLabel = this.formatShortPlaceText(item.check_out_address, item.check_out_distance_m);
+      chips.push(`<button type="button" class="loc-chip-btn checkout" onclick="event.stopPropagation(); App.openLocationMapModal(${item.id}, 'checkout')" title="Tap to open Check-Out Map &amp; Exact Location">🚪 Out: ${this.escapeHtml(outLabel)}</button>`);
+    }
+    return chips.join('');
+  },
+
   buildDailyCheckInRowHtml(l, emptyUnitLabel = '-') {
     const onLeaveToday = Boolean(l.on_leave_today) && !l.check_in_time;
     const st = onLeaveToday ? 'on_leave' : (l.status || (l.check_in_time ? 'present' : 'not_checked_in'));
@@ -2408,6 +2472,7 @@ const App = {
     const statusText = onLeaveToday
       ? 'ON LEAVE'
       : (isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace(/_/g, ' ').toUpperCase()));
+    const locChips = this.buildLocationChipsHtml(l);
     return `
       <tr style="cursor:pointer;" onclick="App.openAttendanceProofModal(${l.id})" title="Tap to view Selfie &amp; GPS Verification Proof">
         <td>
@@ -2422,8 +2487,8 @@ const App = {
         </td>
         <td>${l.check_out_time ? this.formatTime(l.check_out_time) : '-'}</td>
         <td style="font-size:11px; color:${l.check_in_gps_verified ? '#059669' : '#64748B'};">
-          ${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}
-          ${l.has_check_in_photo ? ' <span style="color:#B91C1C; font-weight:700;">• 📷 Proof</span>' : ''}
+          <div>${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}${l.has_check_in_photo ? ' <span style="color:#B91C1C; font-weight:700;">• 📷 Proof</span>' : ''}</div>
+          ${locChips ? `<div style="display:flex; flex-direction:column; align-items:flex-start; gap:3px; margin-top:2px;">${locChips}</div>` : ''}
         </td>
         <td><span class="status-badge ${badgeCls}">${statusText}</span></td>
       </tr>
@@ -4723,18 +4788,23 @@ const App = {
     const photosEl = document.getElementById('proofPhotosContainer');
     const detailsEl = document.getElementById('proofDetailsBox');
     const mapBtn = document.getElementById('proofMapsLinkBtn');
+    const outMapBtn = document.getElementById('proofOutMapsLinkBtn');
+    const interactiveMapBtn = document.getElementById('proofOpenInteractiveMapBtn');
     if (!modal) return;
 
     if (nameEl) nameEl.textContent = 'Loading Biometric Proof...';
     if (photosEl) photosEl.innerHTML = '';
     if (detailsEl) detailsEl.innerHTML = 'Fetching selfie & GPS logs...';
     if (mapBtn) mapBtn.style.display = 'none';
+    if (outMapBtn) outMapBtn.style.display = 'none';
+    if (interactiveMapBtn) interactiveMapBtn.style.display = 'none';
     modal.style.display = 'flex';
 
     try {
       const res = await API.getAttendanceProof(staffId, dateStr);
       const u = res.user || {};
       const att = res.attendance;
+      if (res.campus) this.adminCampusConfig = res.campus;
       if (nameEl) nameEl.textContent = `${u.full_name || u.username} • ${this.formatRoleLabel(u.role)}`;
       if (metaEl) metaEl.textContent = `${u.department_name || 'Campus Support'} • Shift: ${res.shift?.shiftName || 'General'} (${res.date})`;
 
@@ -4762,16 +4832,39 @@ const App = {
         if (!att) {
           detailsEl.innerHTML = `<strong>Status:</strong> Not checked in on ${this.escapeHtml(res.date)}.`;
         } else {
+          const inCoords = (att.check_in_lat != null && att.check_in_lng != null)
+            ? `${Number(att.check_in_lat).toFixed(6)}, ${Number(att.check_in_lng).toFixed(6)}`
+            : 'Not Recorded';
+          const outCoords = (att.check_out_lat != null && att.check_out_lng != null)
+            ? `${Number(att.check_out_lat).toFixed(6)}, ${Number(att.check_out_lng).toFixed(6)}`
+            : null;
           detailsEl.innerHTML = `
-            <div><strong>Check-In:</strong> ${this.escapeHtml(att.check_in_time_12hr || '-')} ${att.late_minutes > 0 ? `(+${att.late_minutes}m late)` : ''} • ${att.check_in_distance_m != null ? `${att.check_in_distance_m}m from KCAS Center` : 'GPS Recorded'}</div>
-            <div><strong>Check-Out:</strong> ${this.escapeHtml(att.check_out_time_12hr || 'Still working')} ${att.working_hours ? `• Hours: ${att.working_hours} hrs` : ''}</div>
-            <div><strong>Notes:</strong> ${this.escapeHtml(att.notes || 'Verified Face & GPS')}</div>
+            <div><strong>Check-In:</strong> ${this.escapeHtml(att.check_in_time_12hr || '-')} ${att.late_minutes > 0 ? `(+${att.late_minutes}m late)` : ''} • ${att.check_in_distance_m != null ? `${att.check_in_distance_m}m from KCAS Center` : 'GPS Recorded'}${att.check_in_accuracy_m != null ? ` (±${att.check_in_accuracy_m}m)` : ''}</div>
+            <div style="color:#047857; font-size:12px;">📍 <strong>Check-In Exact Location:</strong> ${this.escapeHtml(att.check_in_address || inCoords)} • <code>${this.escapeHtml(inCoords)}</code> (${this.escapeHtml(this.formatLocationSourceLabel(att.check_in_source))})</div>
+            <div style="margin-top:4px;"><strong>Check-Out:</strong> ${this.escapeHtml(att.check_out_time_12hr || 'Still working')} ${att.working_hours ? `• Hours: ${att.working_hours} hrs` : ''}${att.check_out_distance_m != null ? ` • ${att.check_out_distance_m}m from KCAS Center` : ''}${att.check_out_accuracy_m != null ? ` (±${att.check_out_accuracy_m}m)` : ''}</div>
+            ${outCoords ? `<div style="color:#1D4ED8; font-size:12px;">🚪 <strong>Check-Out Exact Location:</strong> ${this.escapeHtml(att.check_out_address || outCoords)} • <code>${this.escapeHtml(outCoords)}</code> (${this.escapeHtml(this.formatLocationSourceLabel(att.check_out_source))})</div>` : ''}
+            <div style="margin-top:4px;"><strong>Notes:</strong> ${this.escapeHtml(att.notes || 'Verified Face & GPS')}</div>
           `;
         }
+      }
+      if (interactiveMapBtn && att && ((att.check_in_lat != null && att.check_in_lng != null) || (att.check_out_lat != null && att.check_out_lng != null))) {
+        interactiveMapBtn.style.display = 'inline-flex';
+        interactiveMapBtn.onclick = () => {
+          this.openLocationMapModal(staffId, 'both', {
+            user: u,
+            campus: res.campus,
+            attendance: att,
+            date: res.date
+          });
+        };
       }
       if (mapBtn && att && att.check_in_lat != null && att.check_in_lng != null) {
         mapBtn.href = `https://www.google.com/maps?q=${att.check_in_lat},${att.check_in_lng}`;
         mapBtn.style.display = 'inline-flex';
+      }
+      if (outMapBtn && att && att.check_out_lat != null && att.check_out_lng != null) {
+        outMapBtn.href = `https://www.google.com/maps?q=${att.check_out_lat},${att.check_out_lng}`;
+        outMapBtn.style.display = 'inline-flex';
       }
     } catch (err) {
       if (detailsEl) detailsEl.innerHTML = `<span style="color:#DC2626;">${this.escapeHtml(err.message)}</span>`;
@@ -4781,6 +4874,256 @@ const App = {
   closeAttendanceProofModal() {
     const modal = document.getElementById('attendanceProofModal');
     if (modal) modal.style.display = 'none';
+  },
+
+  closeLocationMapModal() {
+    const modal = document.getElementById('locationMapModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async openLocationMapModal(staffId, focusKind = 'both', proofPayload = null) {
+    const modal = document.getElementById('locationMapModal');
+    const titleEl = document.getElementById('locationMapTitle');
+    const subEl = document.getElementById('locationMapSubtitle');
+    const cardsEl = document.getElementById('locationMapCards');
+    if (!modal || !cardsEl) return;
+
+    modal.style.display = 'flex';
+    cardsEl.innerHTML = '<div style="text-align:center; padding:12px; color:#64748B;">Loading location pin details...</div>';
+
+    let record = null;
+    let userObj = null;
+    let campus = this.adminCampusConfig || {
+      latitude: this.CAMPUS_LAT,
+      longitude: this.CAMPUS_LNG,
+      radiusMeters: this.CAMPUS_RADIUS_METERS,
+      name: 'KCAS Campus'
+    };
+
+    if (proofPayload && proofPayload.attendance) {
+      userObj = proofPayload.user || {};
+      record = proofPayload.attendance;
+      if (proofPayload.campus) campus = proofPayload.campus;
+    } else if (this._punchCacheById && this._punchCacheById[staffId]) {
+      const c = this._punchCacheById[staffId];
+      userObj = c;
+      record = c;
+    } else {
+      try {
+        const res = await API.getAttendanceProof(staffId);
+        userObj = res.user || {};
+        record = res.attendance;
+        if (res.campus) campus = res.campus;
+      } catch (err) {
+        cardsEl.innerHTML = `<div style="color:#DC2626; padding:10px;">${this.escapeHtml(err.message)}</div>`;
+        return;
+      }
+    }
+
+    const fullName = userObj?.full_name || userObj?.username || 'Staff Member';
+    const roleLbl = userObj?.role ? this.formatRoleLabel(userObj.role) : '';
+    if (titleEl) titleEl.textContent = `📍 ${fullName}${roleLbl ? ' • ' + roleLbl : ''}`;
+    if (subEl) subEl.textContent = `${userObj?.department_name || 'KCAS Campus'} • Exact Check-In & Check-Out Locations`;
+
+    const pins = [];
+    const cards = [];
+
+    if (record && record.check_in_lat != null && record.check_in_lng != null) {
+      const inLat = Number(record.check_in_lat);
+      const inLng = Number(record.check_in_lng);
+      const gUrl = `https://www.google.com/maps?q=${inLat},${inLng}`;
+      const inTime = record.check_in_time_12hr || (record.check_in_time ? this.formatTime(record.check_in_time) : '-');
+      pins.push({
+        kind: 'checkin',
+        lat: inLat,
+        lng: inLng,
+        title: `📍 Check-In (${fullName})`,
+        subtitle: `${inTime} • ${record.check_in_address || `${inLat.toFixed(5)}, ${inLng.toFixed(5)}`}`,
+        color: '#059669'
+      });
+      cards.push(`
+        <div class="loc-pin-card checkin">
+          <div style="font-weight:800; color:#047857; margin-bottom:4px;">🟢 CHECK-IN LOCATION (${this.escapeHtml(inTime)})</div>
+          <div><strong>Place:</strong> ${this.escapeHtml(record.check_in_address || 'Inside KCAS Campus')}</div>
+          <div><strong>Exact GPS:</strong> <code>${inLat.toFixed(6)}, ${inLng.toFixed(6)}</code></div>
+          <div><strong>Campus Distance:</strong> ${record.check_in_distance_m != null ? `${record.check_in_distance_m}m from KCAS Center` : 'Verified'}${record.check_in_accuracy_m != null ? ` • Accuracy: ±${record.check_in_accuracy_m}m` : ''}</div>
+          <div><strong>Source:</strong> ${this.escapeHtml(this.formatLocationSourceLabel(record.check_in_source))}</div>
+          <a href="${gUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open Check-In in Google Maps</a>
+        </div>
+      `);
+    }
+
+    if (record && record.check_out_lat != null && record.check_out_lng != null) {
+      const outLat = Number(record.check_out_lat);
+      const outLng = Number(record.check_out_lng);
+      const gUrlOut = `https://www.google.com/maps?q=${outLat},${outLng}`;
+      const outTime = record.check_out_time_12hr || (record.check_out_time ? this.formatTime(record.check_out_time) : '-');
+      pins.push({
+        kind: 'checkout',
+        lat: outLat,
+        lng: outLng,
+        title: `🚪 Check-Out (${fullName})`,
+        subtitle: `${outTime} • ${record.check_out_address || `${outLat.toFixed(5)}, ${outLng.toFixed(5)}`}`,
+        color: '#2563EB'
+      });
+      cards.push(`
+        <div class="loc-pin-card checkout">
+          <div style="font-weight:800; color:#1D4ED8; margin-bottom:4px;">🔵 CHECK-OUT LOCATION (${this.escapeHtml(outTime)})</div>
+          <div><strong>Place:</strong> ${this.escapeHtml(record.check_out_address || 'Inside KCAS Campus')}</div>
+          <div><strong>Exact GPS:</strong> <code>${outLat.toFixed(6)}, ${outLng.toFixed(6)}</code></div>
+          <div><strong>Campus Distance:</strong> ${record.check_out_distance_m != null ? `${record.check_out_distance_m}m from KCAS Center` : 'Verified'}${record.check_out_accuracy_m != null ? ` • Accuracy: ±${record.check_out_accuracy_m}m` : ''}</div>
+          <div><strong>Source:</strong> ${this.escapeHtml(this.formatLocationSourceLabel(record.check_out_source))}</div>
+          <a href="${gUrlOut}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open Check-Out in Google Maps</a>
+        </div>
+      `);
+    }
+
+    if (cards.length === 0) {
+      cardsEl.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:14px; color:#64748B;">No GPS coordinates recorded for this staff member today.</div>';
+    } else {
+      cardsEl.innerHTML = cards.join('');
+    }
+
+    await this.renderPunchLeafletMap(pins, campus, focusKind);
+  },
+
+  async openAllPunchMapModal(group = 'all') {
+    const modal = document.getElementById('locationMapModal');
+    const titleEl = document.getElementById('locationMapTitle');
+    const subEl = document.getElementById('locationMapSubtitle');
+    const cardsEl = document.getElementById('locationMapCards');
+    if (!modal || !cardsEl) return;
+
+    modal.style.display = 'flex';
+    const campus = this.adminCampusConfig || {
+      latitude: this.CAMPUS_LAT,
+      longitude: this.CAMPUS_LNG,
+      radiusMeters: this.CAMPUS_RADIUS_METERS,
+      name: 'KCAS Campus'
+    };
+
+    const pool = group === 'teaching'
+      ? (this.adminCheckInsCache || [])
+      : (group === 'support'
+        ? (this.adminSupportCheckInsCache || [])
+        : [...(this.adminCheckInsCache || []), ...(this.adminSupportCheckInsCache || [])]);
+
+    if (titleEl) {
+      titleEl.textContent = group === 'support'
+        ? '🗺️ Support Staff Live Punch Locations'
+        : '🗺️ Staff Live Check-In & Check-Out Locations';
+    }
+    if (subEl) subEl.textContent = `Today's active GPS coordinates (${this.adminTodayStr || 'Today'})`;
+
+    const pins = [];
+    const cards = [];
+    for (const c of pool) {
+      if (c.check_in_lat != null && c.check_in_lng != null) {
+        const lat = Number(c.check_in_lat);
+        const lng = Number(c.check_in_lng);
+        const inTime = c.check_in_time_12hr || (c.check_in_time ? this.formatTime(c.check_in_time) : '');
+        pins.push({
+          kind: 'checkin',
+          lat,
+          lng,
+          title: `📍 ${c.full_name} (In ${inTime})`,
+          subtitle: `${c.check_in_address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}`,
+          color: '#059669'
+        });
+        cards.push(`
+          <div class="loc-pin-card checkin" style="cursor:pointer;" onclick="App.openLocationMapModal(${c.id}, 'both')">
+            <div style="font-weight:800; color:#0F172A;">${this.escapeHtml(c.full_name)} <span class="role-tag" style="background:${this.getRoleTagColor(c.role)}; font-size:9px;">${this.escapeHtml(this.formatRoleLabel(c.role))}</span></div>
+            <div style="font-size:11px; color:#047857; margin-top:2px;">📍 In (${this.escapeHtml(inTime)}): ${this.escapeHtml(c.check_in_address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`)}</div>
+            ${c.check_out_lat != null ? `<div style="font-size:11px; color:#1D4ED8; margin-top:2px;">🚪 Out (${this.escapeHtml(this.formatTime(c.check_out_time))}): ${this.escapeHtml(c.check_out_address || `${Number(c.check_out_lat).toFixed(5)}, ${Number(c.check_out_lng).toFixed(5)}`)}</div>` : ''}
+            <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="btn btn-outline btn-sm" style="margin-top:6px; width:100%; text-decoration:none; justify-content:center;">🗺️ Google Map</a>
+          </div>
+        `);
+      }
+      if (c.check_out_lat != null && c.check_out_lng != null) {
+        const outTime = c.check_out_time ? this.formatTime(c.check_out_time) : '';
+        pins.push({
+          kind: 'checkout',
+          lat: Number(c.check_out_lat),
+          lng: Number(c.check_out_lng),
+          title: `🚪 ${c.full_name} (Out ${outTime})`,
+          subtitle: `${c.check_out_address || `${Number(c.check_out_lat).toFixed(5)}, ${Number(c.check_out_lng).toFixed(5)}`}`,
+          color: '#2563EB'
+        });
+      }
+    }
+
+    cardsEl.innerHTML = cards.length > 0
+      ? cards.join('')
+      : '<div style="grid-column:1/-1; text-align:center; padding:14px; color:#64748B;">No GPS check-ins recorded in this group today yet.</div>';
+
+    await this.renderPunchLeafletMap(pins, campus, 'both');
+  },
+
+  async renderPunchLeafletMap(pins, campus, focusKind = 'both') {
+    const mapDiv = document.getElementById('punchLeafletMap');
+    const fallbackEl = document.getElementById('punchMapFallback');
+    if (!mapDiv) return;
+
+    const cLat = Number(campus?.latitude || this.CAMPUS_LAT || 10.730227);
+    const cLng = Number(campus?.longitude || this.CAMPUS_LNG || 78.222307);
+    const radius = Number(campus?.radiusMeters || this.CAMPUS_RADIUS_METERS || 100);
+
+    const leafletOk = await this.ensureLeafletLoaded();
+    if (!leafletOk || !window.L) {
+      mapDiv.style.display = 'none';
+      if (fallbackEl) fallbackEl.style.display = 'flex';
+      return;
+    }
+
+    mapDiv.style.display = 'block';
+    if (fallbackEl) fallbackEl.style.display = 'none';
+
+    if (!this._punchLeafletMap) {
+      this._punchLeafletMap = window.L.map('punchLeafletMap').setView([cLat, cLng], 17);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap',
+        maxZoom: 19
+      }).addTo(this._punchLeafletMap);
+      this._punchMarkersLayer = window.L.layerGroup().addTo(this._punchLeafletMap);
+    }
+
+    setTimeout(() => { try { this._punchLeafletMap.invalidateSize(); } catch {} }, 120);
+    this._punchMarkersLayer.clearLayers();
+
+    window.L.circle([cLat, cLng], {
+      radius,
+      color: '#B91C1C',
+      weight: 2,
+      dashArray: '5 4',
+      fillColor: '#FECDD3',
+      fillOpacity: 0.18
+    }).bindPopup(`<strong>🏫 ${this.escapeHtml(campus?.name || 'KCAS Campus Center')}</strong><br>Allowed Radius: ${radius}m`).addTo(this._punchMarkersLayer);
+
+    const boundsPts = [[cLat, cLng]];
+    let focusMarker = null;
+
+    pins.forEach(p => {
+      const m = window.L.circleMarker([p.lat, p.lng], {
+        radius: 9,
+        fillColor: p.color || '#059669',
+        color: '#FFFFFF',
+        weight: 2.5,
+        fillOpacity: 0.95
+      }).bindPopup(`<strong>${this.escapeHtml(p.title)}</strong><br>${this.escapeHtml(p.subtitle)}<br><code>${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}</code>`).addTo(this._punchMarkersLayer);
+      boundsPts.push([p.lat, p.lng]);
+      if ((focusKind === p.kind) || (!focusMarker && focusKind === 'both')) {
+        focusMarker = m;
+      }
+    });
+
+    if (boundsPts.length > 1) {
+      this._punchLeafletMap.fitBounds(boundsPts, { padding: [44, 44], maxZoom: 18 });
+    } else {
+      this._punchLeafletMap.setView([cLat, cLng], 17);
+    }
+    if (focusMarker) {
+      setTimeout(() => { try { focusMarker.openPopup(); } catch {} }, 220);
+    }
   },
 
   // -------------------------------------------------------------

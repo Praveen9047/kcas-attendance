@@ -1722,6 +1722,65 @@ a:hover {
   font-weight: 800;
 }
 
+/* Tappable Check-In / Check-Out Location Chips & Interactive Map Modal Cards */
+.loc-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid #BBF7D0;
+  background: #ECFDF5;
+  color: #047857;
+  cursor: pointer;
+  margin-top: 3px;
+  transition: transform 0.12s ease, background 0.12s ease;
+  text-decoration: none;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loc-chip-btn.checkout {
+  border-color: #BFDBFE;
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+
+.loc-chip-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.96);
+}
+
+.dual-loc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.loc-pin-card {
+  background: #FAF9F9;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.loc-pin-card.checkin {
+  border-color: #A7F3D0;
+  background: #F0FDF4;
+}
+
+.loc-pin-card.checkout {
+  border-color: #BFDBFE;
+  background: #EFF6FF;
+}
+
 @media print {
   .app-header, .tabs-nav, .mobile-nav, .btn, button, .oversight-mobile-tabs-card, .toast-container, .modal-overlay {
     display: none !important;

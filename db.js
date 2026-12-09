@@ -538,6 +538,12 @@ function runMigrations() {
     if (!staffCols.includes('check_out_lng')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_lng REAL;");
     if (!staffCols.includes('check_out_gps_verified')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_gps_verified INTEGER DEFAULT 0;");
     if (!staffCols.includes('check_out_face_verified')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_face_verified INTEGER DEFAULT 0;");
+    if (!staffCols.includes('check_in_address')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_in_address TEXT;");
+    if (!staffCols.includes('check_in_accuracy_m')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_in_accuracy_m REAL;");
+    if (!staffCols.includes('check_in_source')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_in_source TEXT;");
+    if (!staffCols.includes('check_out_address')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_address TEXT;");
+    if (!staffCols.includes('check_out_accuracy_m')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_accuracy_m REAL;");
+    if (!staffCols.includes('check_out_source')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_source TEXT;");
 
     // 5. Duty session column migrations
     const sessCols = db.prepare("PRAGMA table_info(attendance_sessions)").all().map(c => c.name);
@@ -569,7 +575,7 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.3.1', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.3.2', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('lop_late_rule', 'track_only', 'Monthly LOP rule for late check-ins (track_only or 3_lates_half_day)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('bus_speed_limit_kmh', '60', 'Protrack Bus GPS overspeed alert threshold in km/h')").run();
