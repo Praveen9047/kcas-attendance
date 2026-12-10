@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.3.2">
+  <link rel="stylesheet" href="css/style.css?v=1.4.0">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -73,7 +73,7 @@
             <span style="font-size:20px;">🏛️</span>
             <div>
               <strong style="font-size:12px; color:#B91C1C; display:block;">College Staff Attendance & Management System</strong>
-              <span style="font-size:11px; color:#64748B;">Sign in with Admin, Principal, Vice Principal, HOD, Assistant Professor, Office Staff, Lab Staff, or Watchman credentials.</span>
+              <span style="font-size:11px; color:#64748B;">Sign in with Admin, Principal, Vice Principal, HOD, Assistant Professor, Office Staff, Lab Staff, Watchman, or Bus Driver credentials.</span>
             </div>
           </div>
         </div>
@@ -443,6 +443,127 @@
             </thead>
             <tbody id="watchmanVisitorTableBody">
               <tr><td colspan="5" style="text-align:center; color:#64748B;">No gate visitor entries recorded today yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Bus Driver Morning & Evening Trip / KM Log (Shown ONLY for Driver login) -->
+      <div class="card" id="driverTripSection" style="display:none; border:2px solid #FECDD3;">
+        <div class="card-header" style="background:linear-gradient(135deg, #FEF2F2 40%, #FFFBEB 100%); margin:-20px -20px 14px -20px; padding:14px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">🚌 Driver Morning &amp; Evening Bus Trip / KM Log</h3>
+            <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Tap 1-click buttons while starting/reaching or enter Morning &amp; Evening times &amp; KM.</p>
+          </div>
+          <span id="driverTodayTotalKmBadge" class="status-badge status-present">Today Total: 0 km</span>
+        </div>
+
+        <!-- Quick 1-Tap Trip Timestamp + GPS Buttons -->
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:14px;">
+          <button type="button" id="driverBtnMorningStart" class="btn btn-primary btn-sm" onclick="App.triggerDriverTripAction('morning_start')">🚌 Start Morning Bus</button>
+          <button type="button" id="driverBtnMorningCollege" class="btn btn-outline btn-sm" style="border-color:#059669; color:#047857;" onclick="App.triggerDriverTripAction('morning_college')">🏫 Entered College (AM)</button>
+          <button type="button" id="driverBtnEveningStart" class="btn btn-outline btn-sm" style="border-color:#2563EB; color:#1D4ED8;" onclick="App.triggerDriverTripAction('evening_start')">🚌 Start Evening Trip</button>
+          <button type="button" id="driverBtnEveningEnd" class="btn btn-outline btn-sm" style="border-color:#7C3AED; color:#6D28D9;" onclick="App.triggerDriverTripAction('evening_end')">🏁 Evening Completed</button>
+        </div>
+
+        <form id="driverTripForm" onsubmit="App.handleDriverTripSubmit(event)" style="margin-bottom:16px;">
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:10px;">
+            <div class="form-group">
+              <label class="form-label" for="driverBusSelect">Select Registered Bus (Optional)</label>
+              <select id="driverBusSelect" class="form-select" onchange="App.handleDriverBusSelectChange()">
+                <option value="">Other / Enter Bus No Below</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="driverBusNumberInput">Bus Number / Name</label>
+              <input type="text" id="driverBusNumberInput" class="form-input" placeholder="e.g. KCAS Bus 04" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="driverRouteInput">Route Name</label>
+              <input type="text" id="driverRouteInput" class="form-input" placeholder="e.g. Karur - Palayam Route">
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap:12px; margin-bottom:10px;">
+            <!-- Morning Trip Box -->
+            <div style="background:#ECFDF5; border:1px solid #A7F3D0; border-radius:12px; padding:12px;">
+              <div style="font-size:12.5px; font-weight:800; color:#047857; margin-bottom:8px;">🌅 MORNING TRIP (To College)</div>
+              <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+                <div class="form-group">
+                  <label class="form-label" for="driverMorningStartInput">Bus Start Time</label>
+                  <input type="time" id="driverMorningStartInput" class="form-input">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="driverMorningCollegeInput">College Entry Time</label>
+                  <input type="time" id="driverMorningCollegeInput" class="form-input">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="driverMorningStartOdo">Start Odo (Opt.)</label>
+                  <input type="number" step="0.1" id="driverMorningStartOdo" class="form-input" placeholder="e.g. 12450" oninput="App.recalcDriverTripKm('morning')">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="driverMorningEndOdo">College Odo (Opt.)</label>
+                  <input type="number" step="0.1" id="driverMorningEndOdo" class="form-input" placeholder="e.g. 12485" oninput="App.recalcDriverTripKm('morning')">
+                </div>
+              </div>
+              <div class="form-group" style="margin-top:4px; margin-bottom:0;">
+                <label class="form-label" for="driverMorningKmInput">Morning Total KM</label>
+                <input type="number" step="0.1" min="0" id="driverMorningKmInput" class="form-input" placeholder="e.g. 35.0" oninput="App.updateDriverCombinedKmDisplay()">
+              </div>
+            </div>
+
+            <!-- Evening Trip Box -->
+            <div style="background:#EFF6FF; border:1px solid #BFDBFE; border-radius:12px; padding:12px;">
+              <div style="font-size:12.5px; font-weight:800; color:#1D4ED8; margin-bottom:8px;">🌇 EVENING TRIP (Return)</div>
+              <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+                <div class="form-group">
+                  <label class="form-label" for="driverEveningStartInput">College Exit Time</label>
+                  <input type="time" id="driverEveningStartInput" class="form-input">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="driverEveningEndInput">Trip End Time</label>
+                  <input type="time" id="driverEveningEndInput" class="form-input">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="driverEveningStartOdo">Start Odo (Opt.)</label>
+                  <input type="number" step="0.1" id="driverEveningStartOdo" class="form-input" placeholder="e.g. 12485" oninput="App.recalcDriverTripKm('evening')">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="driverEveningEndOdo">End Odo (Opt.)</label>
+                  <input type="number" step="0.1" id="driverEveningEndOdo" class="form-input" placeholder="e.g. 12521" oninput="App.recalcDriverTripKm('evening')">
+                </div>
+              </div>
+              <div class="form-group" style="margin-top:4px; margin-bottom:0;">
+                <label class="form-label" for="driverEveningKmInput">Evening Total KM</label>
+                <input type="number" step="0.1" min="0" id="driverEveningKmInput" class="form-input" placeholder="e.g. 36.0" oninput="App.updateDriverCombinedKmDisplay()">
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:8px 12px; margin-bottom:10px; font-size:12.5px;">
+            <span id="driverKmLiveSummary" style="font-weight:700; color:#0F172A;">Morning: 0 km + Evening: 0 km = Total: 0 km</span>
+            <input type="text" id="driverTripNotesInput" class="form-input" style="max-width:280px; margin:0;" placeholder="Notes / Diesel filled / Traffic note (Optional)">
+          </div>
+
+          <button type="submit" id="driverTripSaveBtn" class="btn btn-primary" style="width:100%;">
+            <span>💾 Save Today's Bus Trip &amp; KM Details</span>
+          </button>
+        </form>
+
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date / Bus</th>
+                <th>Morning Trip</th>
+                <th>Evening Trip</th>
+                <th>Morning KM</th>
+                <th>Evening KM</th>
+                <th>Total KM</th>
+              </tr>
+            </thead>
+            <tbody id="driverTripHistoryBody">
+              <tr><td colspan="6" style="text-align:center; color:#64748B;">No bus trip logs submitted yet.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1110,6 +1231,10 @@
                 <span class="quick-action-icon">🛂</span>
                 <span class="quick-action-label">Gate Visitors</span>
               </div>
+              <div class="quick-action-btn" onclick="App.adminQuickAction('drivertrips')">
+                <span class="quick-action-icon">🚐</span>
+                <span class="quick-action-label">Driver Trips &amp; KM</span>
+              </div>
               <div class="quick-action-btn" data-admin-only="true" onclick="App.shareDailyWhatsAppReport('daily')">
                 <span class="quick-action-icon">📲</span>
                 <span class="quick-action-label">WhatsApp Share</span>
@@ -1168,7 +1293,7 @@
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div>
                 <h3 class="card-title" style="color:#1E3A8A;">🛡️ Non-Teaching &amp; Support Staff Attendance Today</h3>
-                <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Office Staff, Lab Staff &amp; Watchman daily Face + 100m GPS check-in logs (separate from Teaching Faculty totals).</p>
+                <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Office Staff, Lab Staff, Watchman &amp; Bus Driver daily Face + 100m GPS check-in logs (separate from Teaching Faculty totals).</p>
               </div>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <span id="adminSupportSummaryText" style="font-size:11px; font-weight:700; color:#1E40AF; background:#EFF6FF; border:1px solid #BFDBFE; padding:4px 10px; border-radius:999px;">
@@ -1339,7 +1464,7 @@
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
                 <h3 id="adminUsersHeaderTitle" class="card-title" style="color:#B91C1C; font-size:17px; font-weight:800;">👥 College Accounts (Faculty, Support Staff &amp; Leadership)</h3>
-                <p id="adminUsersHeaderSubtitle" style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, VP, HOD, Assistant Professor, Office Staff, Lab Staff, or Watchman accounts, reset passwords, or remove profiles.</p>
+                <p id="adminUsersHeaderSubtitle" style="font-size:12px; color:#64748B; margin-top:2px;">Register Principal, VP, HOD, Assistant Professor, Office Staff, Lab Staff, Watchman, or Bus Driver accounts, reset passwords, or remove profiles.</p>
               </div>
               <div id="adminUsersHeaderActions" style="display:flex; gap:8px;">
                 <button class="btn btn-primary btn-sm" onclick="App.openCreateUserModal()">➕ Add Account</button>
@@ -1349,7 +1474,7 @@
             </div>
 
             <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
-              <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search by name, ID, role (principal, hod, assistant professor, office staff, lab staff, watchman), department..." oninput="App.filterAdminUsers()">
+              <input type="text" id="adminUserSearchInput" class="form-input" style="flex:1; min-width:200px;" placeholder="Search by name, ID, role (principal, hod, assistant professor, office staff, lab staff, watchman, driver), department..." oninput="App.filterAdminUsers()">
               <div class="role-filter-chips" id="adminUserRoleChips">
                 <button type="button" class="role-filter-chip active" data-role-filter="all" onclick="App.setUserRoleFilter('all', this)">All Roles</button>
                 <button type="button" class="role-filter-chip" data-role-filter="teaching" onclick="App.setUserRoleFilter('teaching', this)">Teaching Faculty</button>
@@ -1357,6 +1482,7 @@
                 <button type="button" class="role-filter-chip" data-role-filter="office_staff" onclick="App.setUserRoleFilter('office_staff', this)">Office Staff</button>
                 <button type="button" class="role-filter-chip" data-role-filter="lab_staff" onclick="App.setUserRoleFilter('lab_staff', this)">Lab Staff</button>
                 <button type="button" class="role-filter-chip" data-role-filter="watchman" onclick="App.setUserRoleFilter('watchman', this)">Watchman</button>
+                <button type="button" class="role-filter-chip" data-role-filter="driver" onclick="App.setUserRoleFilter('driver', this)">Bus Drivers</button>
                 <button type="button" class="role-filter-chip" data-role-filter="leadership" onclick="App.setUserRoleFilter('leadership', this)">Principal / VP</button>
               </div>
             </div>
@@ -1654,6 +1780,7 @@
                   <option value="dept">Department-wise Summary</option>
                   <option value="late">Late Arrival Report</option>
                   <option value="duty">Class Duty Teaching Report</option>
+                  <option value="driver_trips">Bus Driver Trips &amp; KM Report</option>
                 </select>
               </div>
               <div id="adminReportMonthGroup">
@@ -1675,12 +1802,13 @@
                 <select id="adminReportRoleSelect" class="form-select" onchange="App.loadAdminReportPreview()">
                   <option value="">All Roles</option>
                   <option value="teaching">Teaching Faculty &amp; HOD</option>
-                  <option value="support">Support Staff (Office/Lab/Watchman)</option>
+                  <option value="support">Support Staff (Office/Lab/Watchman/Driver)</option>
                   <option value="assistant_professor">Assistant Professor</option>
                   <option value="hod">HODs</option>
                   <option value="office_staff">Office Staff</option>
                   <option value="lab_staff">Lab Staff</option>
                   <option value="watchman">Watchman</option>
+                  <option value="driver">Bus Driver</option>
                 </select>
               </div>
               <div>
@@ -1951,6 +2079,7 @@
                   <option value="office_staff">Office Staff Only</option>
                   <option value="lab_staff">Lab Staff Only</option>
                   <option value="watchman">Watchman Only</option>
+                  <option value="driver">Bus Drivers Only</option>
                 </select>
               </div>
               <button type="submit" class="btn btn-primary btn-lg">
@@ -2154,6 +2283,46 @@
           </div>
         </div>
 
+        <!-- ADMIN SUB-TAB 12: BUS DRIVER MORNING & EVENING TRIPS / KM LOGS -->
+        <div id="adminTabDriverTrips" style="display:none;">
+          <div class="card">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 class="card-title" style="color:#B91C1C;">🚐 College Bus Driver Morning &amp; Evening Trips / KM Log</h3>
+                <p style="font-size:12px; color:#64748B;">Track when each driver starts in morning, enters college, departs in evening &amp; total KM run.</p>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <input type="date" id="adminDriverTripDate" class="form-input" style="width:155px;" onchange="App.loadAdminDriverTrips()">
+                <button type="button" class="btn btn-outline btn-sm" onclick="App.loadAdminDriverTrips()">🔄 Refresh</button>
+                <button type="button" data-admin-only="true" class="btn btn-outline btn-sm" onclick="App.shareDriverTripsWhatsApp()">📲 WhatsApp</button>
+              </div>
+            </div>
+
+            <div id="adminDriverTripsSummaryBar" style="background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:9px 12px; margin-bottom:12px; font-size:12px; font-weight:700; color:#0F172A;">
+              Trips: 0 • Total Morning KM: 0 km • Total Evening KM: 0 km • Combined KM: 0 km
+            </div>
+
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Driver &amp; Bus</th>
+                    <th>Morning Trip (Start ➔ College)</th>
+                    <th>Evening Trip (College ➔ End)</th>
+                    <th>Morning KM</th>
+                    <th>Evening KM</th>
+                    <th>Total KM</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="adminDriverTripsTableBody">
+                  <tr><td colspan="7" style="text-align:center;">Loading driver trips...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
       </div>
 
     </div>
@@ -2238,7 +2407,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">4. App Information</span>
-              <span class="settings-desc">Version 1.3.2 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.4.0 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -2281,7 +2450,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.3.2
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.4.0
         </div>
       </div>
 
@@ -2519,6 +2688,7 @@
             <option value="office_staff">Office Staff</option>
             <option value="lab_staff">Lab Staff</option>
             <option value="watchman">Watchman / Security</option>
+            <option value="driver">College Bus Driver</option>
             <option value="principal">Principal</option>
             <option value="vice_principal">Vice Principal</option>
           </select>
@@ -2562,6 +2732,7 @@
               <option value="Lab Technician">Lab Technician</option>
               <option value="Watchman">Watchman</option>
               <option value="Security Guard">Security Guard</option>
+              <option value="Bus Driver">Bus Driver</option>
               <option value="Principal">Principal</option>
               <option value="Vice Principal">Vice Principal</option>
             </select>
@@ -2579,6 +2750,13 @@
           <label class="form-label" for="newUserShift">Assigned Shift Schedule</label>
           <select id="newUserShift" class="form-select">
             <option value="">General College Shift (09:50 AM – 10:10 AM Default)</option>
+          </select>
+        </div>
+
+        <div class="form-group" id="newUserBusGroup" style="display:none;">
+          <label class="form-label" for="newUserBusSelect">Assigned College Bus (For Drivers)</label>
+          <select id="newUserBusSelect" class="form-select">
+            <option value="">Any / Unassigned Bus</option>
           </select>
         </div>
 
@@ -2674,6 +2852,7 @@
               <option value="Lab Technician">Lab Technician</option>
               <option value="Watchman">Watchman</option>
               <option value="Security Guard">Security Guard</option>
+              <option value="Bus Driver">Bus Driver</option>
               <option value="Principal">Principal</option>
               <option value="Vice Principal">Vice Principal</option>
             </select>
@@ -2788,11 +2967,12 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.3.2 (Release Build 19)</div>
+        <div><strong>Current Version:</strong> 1.4.0 (Release Build 20)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
-        <div><strong>Last Updated:</strong> December 9, 2026</div>
-        <div><strong>Release Notes (v1.3.2):</strong>
+        <div><strong>Last Updated:</strong> December 10, 2026</div>
+        <div><strong>Release Notes (v1.4.0):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
+            <li>College Bus Driver Role + Self-Service Morning &amp; Evening Bus Trip &amp; KM Log (Start Time, College Entry Time, Evening Start/End, Odometer Auto-KM &amp; Live GPS Map Pins + Admin/Oversight Reports).</li>
             <li>Exact Check-In &amp; Check-Out GPS Location Tracking with Reverse-Geocoded Address, Accuracy &amp; Distance + Tap-to-Open Interactive Campus Map Modal &amp; Google Maps Pin.</li>
             <li>Weekly Attendance Summary Report (Mon–Sun grid, Weekly Bar Chart, CSV/Excel/Print &amp; WhatsApp Summary + HOD Dept Weekly Report).</li>
             <li>College Holidays &amp; Working Saturdays Manager + Shift Timings (General, Morning/Night Watchman, Lab &amp; Office Shifts).</li>
@@ -3101,8 +3281,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.3.2" defer></script>
-  <script src="js/api.js?v=1.3.2" defer></script>
-  <script src="js/app.js?v=1.3.2" defer></script>
+  <script src="js/charts.js?v=1.4.0" defer></script>
+  <script src="js/api.js?v=1.4.0" defer></script>
+  <script src="js/app.js?v=1.4.0" defer></script>
 </body>
 </html>

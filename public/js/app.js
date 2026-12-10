@@ -120,7 +120,8 @@ const App = {
       staff: 'ASSISTANT PROFESSOR',
       office_staff: 'OFFICE STAFF',
       lab_staff: 'LAB STAFF',
-      watchman: 'WATCHMAN'
+      watchman: 'WATCHMAN',
+      driver: 'BUS DRIVER'
     };
     return map[role] || (role || 'FACULTY').replace(/_/g, ' ').toUpperCase();
   },
@@ -131,6 +132,7 @@ const App = {
     if (role === 'office_staff') return '#1D4ED8';
     if (role === 'lab_staff') return '#047857';
     if (role === 'watchman') return '#B45309';
+    if (role === 'driver') return '#6D28D9';
     return '#475569';
   },
 
@@ -143,7 +145,7 @@ const App = {
   },
 
   isNonTeachingRole(role = this.currentUser?.role) {
-    return role === 'office_staff' || role === 'lab_staff' || role === 'watchman';
+    return role === 'office_staff' || role === 'lab_staff' || role === 'watchman' || role === 'driver';
   },
 
   isStaffPortalRole(role = this.currentUser?.role) {
@@ -808,6 +810,15 @@ const App = {
       }
       if (user.role === 'watchman') {
         this.loadWatchmanGateVisitors().catch(() => {});
+      }
+
+      // Bus Driver Morning & Evening Trip / KM Section
+      const driverSection = document.getElementById('driverTripSection');
+      if (driverSection) {
+        driverSection.style.display = user.role === 'driver' ? 'block' : 'none';
+      }
+      if (user.role === 'driver') {
+        this.populateDriverTripSection(data);
       }
 
       // Render Recent History immediately
@@ -2063,6 +2074,7 @@ const App = {
       this.adminTodayHoliday = data.todayHoliday || null;
       this.adminDeptAnalyticsCache = data.departmentAnalytics || [];
       this.adminSubstitutionsCache = data.todaySubstitutions || [];
+      this.adminCollegeBusesCache = data.collegeBuses || [];
       this.lopLateRule = data.lopLateRule || 'track_only';
 
       const adminHolBanner = document.getElementById('adminHolidayBanner');
@@ -2136,6 +2148,10 @@ const App = {
       if (visitorDateEl && !visitorDateEl.value && data.today) {
         visitorDateEl.value = data.today;
       }
+      const driverDateEl = document.getElementById('adminDriverTripDate');
+      if (driverDateEl && !driverDateEl.value && data.today) {
+        driverDateEl.value = data.today;
+      }
     } catch (err) {
       this.showToast('Failed to load dashboard: ' + err.message, 'error');
     }
@@ -2173,6 +2189,8 @@ const App = {
       this.switchAdminTab('busgps');
     } else if (key === 'visitors') {
       this.switchAdminTab('visitors');
+    } else if (key === 'drivertrips') {
+      this.switchAdminTab('drivertrips');
     } else if (key === 'reports' || key === 'analytics') {
       this.switchAdminTab('reports');
     } else if (key === 'notifications') {
@@ -2227,7 +2245,8 @@ const App = {
       broadcast: 'adminTabBroadcast',
       audit: 'adminTabAudit',
       busgps: 'adminTabBusGps',
-      visitors: 'adminTabVisitors'
+      visitors: 'adminTabVisitors',
+      drivertrips: 'adminTabDriverTrips'
     };
     Object.entries(adminTabIds).forEach(([t, elId]) => {
       const el = document.getElementById(elId);
@@ -2259,6 +2278,7 @@ const App = {
     else if (tab === 'audit') this.loadAdminAuditLogs();
     else if (tab === 'reports') this.loadAdminReportPreview().catch(() => {});
     else if (tab === 'visitors') this.loadAdminGateVisitors().catch(() => {});
+    else if (tab === 'drivertrips') this.loadAdminDriverTrips().catch(() => {});
     else if (tab === 'busgps') {
       this.loadBusGpsOverview(true);
       this.startBusGpsAutoRefresh();
@@ -2521,7 +2541,7 @@ const App = {
     if (!tbody) return;
 
     if (!logs || logs.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748B;">No Office Staff, Lab Staff, or Watchman accounts registered yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748B;">No Office Staff, Lab Staff, Watchman, or Bus Driver accounts registered yet.</td></tr>`;
       return;
     }
 
@@ -2701,6 +2721,19 @@ const App = {
       shifts.map(s => `<option value="${s.id}">${this.escapeHtml(s.name)} (${this.formatTime(s.start_time)} – ${this.formatTime(s.cutoff_time)} cutoff)</option>`).join('');
   },
 
+  populateUserBusSelectOptions(selectEl) {
+    if (!selectEl) return;
+    const buses = this.adminCollegeBusesCache || [];
+    selectEl.innerHTML = '<option value="">Any / Unassigned Bus</option>' +
+      buses.map(b => `<option value="${b.id}">${this.escapeHtml(b.bus_number)}${b.route_name ? ' • ' + this.escapeHtml(b.route_name) : ''}</option>`).join('');
+  },
+
+  syncUserBusGroupVisibility() {
+    const role = (document.getElementById('newUserRole') || {}).value;
+    const grp = document.getElementById('newUserBusGroup');
+    if (grp) grp.style.display = role === 'driver' ? 'block' : 'none';
+  },
+
   openCreateUserModal() {
     if (!this.currentUser || this.currentUser.role !== 'admin') {
       this.showToast('Only Master Administrator can register accounts.', 'warning');
@@ -2713,6 +2746,7 @@ const App = {
 
     this.populateDeptSelectOptions(document.getElementById('newUserDept'));
     this.populateShiftSelectOptions(document.getElementById('newUserShift'));
+    this.populateUserBusSelectOptions(document.getElementById('newUserBusSelect'));
     this.configureUserModalMode(false);
     const pwdInput = document.getElementById('newPassword');
     if (pwdInput) pwdInput.value = 'kcas123';
@@ -2720,6 +2754,7 @@ const App = {
     if (preview) preview.style.display = 'none';
 
     this.handleNewUserRoleChange();
+    this.syncUserBusGroupVisibility();
     const modal = document.getElementById('createUserModal');
     if (modal) modal.style.display = 'flex';
   },
@@ -2742,6 +2777,7 @@ const App = {
 
     this.populateDeptSelectOptions(document.getElementById('newUserDept'));
     this.populateShiftSelectOptions(document.getElementById('newUserShift'));
+    this.populateUserBusSelectOptions(document.getElementById('newUserBusSelect'));
     this.configureUserModalMode(true);
 
     const roleSelect = document.getElementById('newUserRole');
@@ -2754,6 +2790,7 @@ const App = {
     const phoneEl = document.getElementById('newPhone');
     const deptEl = document.getElementById('newUserDept');
     const shiftEl = document.getElementById('newUserShift');
+    const busEl = document.getElementById('newUserBusSelect');
     const emailEl = document.getElementById('newEmail');
     const addrEl = document.getElementById('newAddress');
     const desigEl = document.getElementById('newDesignation');
@@ -2764,9 +2801,11 @@ const App = {
     if (phoneEl) phoneEl.value = u.phone || '';
     if (deptEl) deptEl.value = u.department_id ? String(u.department_id) : '';
     if (shiftEl) shiftEl.value = u.shift_id ? String(u.shift_id) : '';
+    if (busEl) busEl.value = u.assigned_bus_id ? String(u.assigned_bus_id) : '';
     if (emailEl) emailEl.value = u.email || '';
     if (addrEl) addrEl.value = u.address || '';
     this.setSelectValueWithFallback(desigEl, u.designation || this.formatRoleLabel(u.role));
+    this.syncUserBusGroupVisibility();
 
     const preview = document.getElementById('newUserPhotoPreview');
     const img = document.getElementById('newUserPhotoImg');
@@ -2790,6 +2829,7 @@ const App = {
   },
 
   handleNewUserRoleChange() {
+    this.syncUserBusGroupVisibility();
     if (this.editingUserId) return; // Preserve saved designation & department while editing
     const role = (document.getElementById('newUserRole') || {}).value;
     const desigSelect = document.getElementById('newDesignation');
@@ -2801,6 +2841,7 @@ const App = {
       else if (role === 'office_staff') desigSelect.value = 'Office Staff';
       else if (role === 'lab_staff') desigSelect.value = 'Lab Staff';
       else if (role === 'watchman') desigSelect.value = 'Watchman';
+      else if (role === 'driver') desigSelect.value = 'Bus Driver';
       else desigSelect.value = 'Assistant Professor';
     }
     if (deptSelect) {
@@ -2843,6 +2884,7 @@ const App = {
     const designation = document.getElementById('newDesignation').value;
     const deptId = document.getElementById('newUserDept').value;
     const shiftVal = (document.getElementById('newUserShift') || {}).value || '';
+    const busVal = (document.getElementById('newUserBusSelect') || {}).value || '';
     const email = document.getElementById('newEmail').value.trim();
     const address = document.getElementById('newAddress').value.trim();
 
@@ -2860,6 +2902,7 @@ const App = {
         designation,
         departmentId: deptId ? parseInt(deptId, 10) : null,
         shiftId: shiftVal ? parseInt(shiftVal, 10) : null,
+        assignedBusId: role === 'driver' && busVal ? parseInt(busVal, 10) : null,
         email,
         address
       };
@@ -3253,7 +3296,8 @@ const App = {
       staff: 'Assistant Professor',
       office_staff: 'Office Staff',
       lab_staff: 'Lab Staff',
-      watchman: 'Watchman'
+      watchman: 'Watchman',
+      driver: 'Bus Driver'
     };
     const roleText = roleLabels[u.role] || this.formatRoleLabel(u.role);
 
@@ -5575,6 +5619,314 @@ const App = {
     const b = this._busGpsMapById?.[busId];
     if (!b || !b.googleMapsUrl) return;
     this.shareWhatsAppText(`*KCAS Live Bus Status (${b.busNumber})*\nSpeed: ${Math.round(b.speed)} km/h | Distance from Campus: ${b.distanceKm ?? '?'} km\nLive Map: ${b.googleMapsUrl}`);
+  },
+
+  // -------------------------------------------------------------
+  // College Bus Driver Morning & Evening Trips / KM Tracking
+  // -------------------------------------------------------------
+  populateDriverTripSection(data) {
+    const buses = data.driverBuses || [];
+    const todayTrip = data.todayDriverTrip || null;
+    const assignedBusId = data.user?.assigned_bus_id || null;
+    this._driverBusesCache = buses;
+
+    const busSel = document.getElementById('driverBusSelect');
+    if (busSel) {
+      busSel.innerHTML = '<option value="">Other / Enter Bus No Below</option>' +
+        buses.map(b => `<option value="${b.id}">${this.escapeHtml(b.bus_number)}${b.route_name ? ' • ' + this.escapeHtml(b.route_name) : ''}</option>`).join('');
+      const targetBusId = todayTrip?.bus_id || assignedBusId || '';
+      busSel.value = targetBusId ? String(targetBusId) : '';
+    }
+
+    const matchedBus = buses.find(b => String(b.id) === String(todayTrip?.bus_id || assignedBusId || ''));
+    const busNumEl = document.getElementById('driverBusNumberInput');
+    const routeEl = document.getElementById('driverRouteInput');
+    if (busNumEl) busNumEl.value = todayTrip?.bus_number || matchedBus?.bus_number || '';
+    if (routeEl) routeEl.value = todayTrip?.route_name || matchedBus?.route_name || '';
+
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val != null ? String(val) : '';
+    };
+    setVal('driverMorningStartInput', todayTrip?.morning_start_time || '');
+    setVal('driverMorningCollegeInput', todayTrip?.morning_college_time || '');
+    setVal('driverMorningStartOdo', todayTrip?.morning_start_odo ?? '');
+    setVal('driverMorningEndOdo', todayTrip?.morning_end_odo ?? '');
+    setVal('driverMorningKmInput', todayTrip?.morning_km || '');
+    setVal('driverEveningStartInput', todayTrip?.evening_start_time || '');
+    setVal('driverEveningEndInput', todayTrip?.evening_end_time || '');
+    setVal('driverEveningStartOdo', todayTrip?.evening_start_odo ?? '');
+    setVal('driverEveningEndOdo', todayTrip?.evening_end_odo ?? '');
+    setVal('driverEveningKmInput', todayTrip?.evening_km || '');
+    setVal('driverTripNotesInput', todayTrip?.notes || '');
+
+    const setActionBtnLabel = (id, timeVal, baseText, donePrefix) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.textContent = timeVal ? `✓ ${donePrefix} (${this.formatTime(timeVal)})` : baseText;
+    };
+    setActionBtnLabel('driverBtnMorningStart', todayTrip?.morning_start_time, '🚌 Start Morning Bus', 'AM Started');
+    setActionBtnLabel('driverBtnMorningCollege', todayTrip?.morning_college_time, '🏫 Entered College (AM)', 'In College');
+    setActionBtnLabel('driverBtnEveningStart', todayTrip?.evening_start_time, '🚌 Start Evening Trip', 'PM Started');
+    setActionBtnLabel('driverBtnEveningEnd', todayTrip?.evening_end_time, '🏁 Evening Completed', 'PM Ended');
+
+    this.updateDriverCombinedKmDisplay();
+    this.renderDriverTripHistory(data.recentDriverTrips || []);
+  },
+
+  handleDriverBusSelectChange() {
+    const sel = document.getElementById('driverBusSelect');
+    const busId = sel?.value || '';
+    const found = (this._driverBusesCache || []).find(b => String(b.id) === String(busId));
+    if (found) {
+      const numEl = document.getElementById('driverBusNumberInput');
+      const routeEl = document.getElementById('driverRouteInput');
+      if (numEl) numEl.value = found.bus_number || '';
+      if (routeEl) routeEl.value = found.route_name || '';
+    }
+  },
+
+  recalcDriverTripKm(phase) {
+    const startEl = document.getElementById(phase === 'evening' ? 'driverEveningStartOdo' : 'driverMorningStartOdo');
+    const endEl = document.getElementById(phase === 'evening' ? 'driverEveningEndOdo' : 'driverMorningEndOdo');
+    const kmEl = document.getElementById(phase === 'evening' ? 'driverEveningKmInput' : 'driverMorningKmInput');
+    const sVal = parseFloat(startEl?.value || '');
+    const eVal = parseFloat(endEl?.value || '');
+    if (Number.isFinite(sVal) && Number.isFinite(eVal) && eVal >= sVal && kmEl) {
+      kmEl.value = String(Math.round((eVal - sVal) * 100) / 100);
+    }
+    this.updateDriverCombinedKmDisplay();
+  },
+
+  updateDriverCombinedKmDisplay() {
+    const mKm = parseFloat(document.getElementById('driverMorningKmInput')?.value || '0') || 0;
+    const eKm = parseFloat(document.getElementById('driverEveningKmInput')?.value || '0') || 0;
+    const tot = Math.round((Math.max(0, mKm) + Math.max(0, eKm)) * 100) / 100;
+    const sumEl = document.getElementById('driverKmLiveSummary');
+    const badgeEl = document.getElementById('driverTodayTotalKmBadge');
+    if (sumEl) sumEl.textContent = `Morning: ${Math.max(0, mKm)} km + Evening: ${Math.max(0, eKm)} km = Total: ${tot} km`;
+    if (badgeEl) badgeEl.textContent = `Today Total: ${tot} km`;
+  },
+
+  getQuickGpsPosition(timeoutMs = 3500) {
+    return new Promise(resolve => {
+      if (!('geolocation' in navigator)) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 15000 }
+      );
+    });
+  },
+
+  async triggerDriverTripAction(action) {
+    const busId = document.getElementById('driverBusSelect')?.value || null;
+    const busNumber = document.getElementById('driverBusNumberInput')?.value.trim() || '';
+    const routeName = document.getElementById('driverRouteInput')?.value.trim() || '';
+    if (!busId && !busNumber) {
+      this.showToast('Please select a Bus or enter your Bus Number first.', 'warning');
+      return;
+    }
+    try {
+      const gps = await this.getQuickGpsPosition(3000);
+      const res = await API.saveDriverTrip({
+        action,
+        busId: busId ? parseInt(busId, 10) : null,
+        busNumber: busNumber || undefined,
+        routeName: routeName || undefined,
+        latitude: gps ? gps.latitude : null,
+        longitude: gps ? gps.longitude : null
+      });
+      this.showToast(res.message || 'Trip timestamp recorded!', 'success');
+      const dash = await API.getStaffDashboard();
+      this.populateDriverTripSection(dash);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async handleDriverTripSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const btn = document.getElementById('driverTripSaveBtn');
+    const busId = document.getElementById('driverBusSelect')?.value || null;
+    const busNumber = document.getElementById('driverBusNumberInput')?.value.trim() || '';
+    const routeName = document.getElementById('driverRouteInput')?.value.trim() || '';
+    if (!busId && !busNumber) {
+      this.showToast('Please select a Bus or enter Bus Number.', 'error');
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const payload = {
+        busId: busId ? parseInt(busId, 10) : null,
+        busNumber,
+        routeName,
+        morningStartTime: document.getElementById('driverMorningStartInput')?.value || '',
+        morningCollegeTime: document.getElementById('driverMorningCollegeInput')?.value || '',
+        morningStartOdo: document.getElementById('driverMorningStartOdo')?.value || '',
+        morningEndOdo: document.getElementById('driverMorningEndOdo')?.value || '',
+        morningKm: document.getElementById('driverMorningKmInput')?.value || '',
+        eveningStartTime: document.getElementById('driverEveningStartInput')?.value || '',
+        eveningEndTime: document.getElementById('driverEveningEndInput')?.value || '',
+        eveningStartOdo: document.getElementById('driverEveningStartOdo')?.value || '',
+        eveningEndOdo: document.getElementById('driverEveningEndOdo')?.value || '',
+        eveningKm: document.getElementById('driverEveningKmInput')?.value || '',
+        notes: document.getElementById('driverTripNotesInput')?.value.trim() || ''
+      };
+      const res = await API.saveDriverTrip(payload);
+      this.showToast(res.message || 'Bus trip & KM saved!', 'success');
+      const dash = await API.getStaffDashboard();
+      this.populateDriverTripSection(dash);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  renderDriverTripHistory(trips) {
+    const tbody = document.getElementById('driverTripHistoryBody');
+    if (!tbody) return;
+    if (!trips || trips.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748B;">No bus trip logs submitted yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = trips.map(t => `
+      <tr>
+        <td><strong>${this.escapeHtml(t.date)}</strong><br><span style="font-size:11px; color:#64748B;">${this.escapeHtml(t.bus_number)}</span></td>
+        <td style="font-size:11.5px;">Start: ${t.morning_start_time ? this.escapeHtml(this.formatTime(t.morning_start_time)) : '-'}<br>College: ${t.morning_college_time ? this.escapeHtml(this.formatTime(t.morning_college_time)) : '-'}</td>
+        <td style="font-size:11.5px;">Exit: ${t.evening_start_time ? this.escapeHtml(this.formatTime(t.evening_start_time)) : '-'}<br>End: ${t.evening_end_time ? this.escapeHtml(this.formatTime(t.evening_end_time)) : '-'}</td>
+        <td style="font-weight:700; color:#047857;">${Number(t.morning_km || 0)} km</td>
+        <td style="font-weight:700; color:#1D4ED8;">${Number(t.evening_km || 0)} km</td>
+        <td style="font-weight:800; color:#B91C1C;">${Number(t.total_km || 0)} km</td>
+      </tr>
+    `).join('');
+  },
+
+  async loadAdminDriverTrips() {
+    const tbody = document.getElementById('adminDriverTripsTableBody');
+    const summaryEl = document.getElementById('adminDriverTripsSummaryBar');
+    if (!tbody) return;
+    try {
+      const date = document.getElementById('adminDriverTripDate')?.value || '';
+      const res = await API.getAdminDriverTrips(date ? { date } : {});
+      const trips = res.trips || [];
+      this._adminDriverTripsCache = trips;
+      this._adminDriverTripsMap = {};
+      trips.forEach(t => { this._adminDriverTripsMap[t.id] = t; });
+      const sm = res.summary || {};
+      if (summaryEl) {
+        summaryEl.textContent = `Trips: ${sm.totalTrips || 0} • AM Reached: ${sm.morningCompletedCount || 0} • PM Done: ${sm.eveningCompletedCount || 0} • Morning: ${sm.totalMorningKm || 0} km • Evening: ${sm.totalEveningKm || 0} km • Combined: ${sm.totalCombinedKm || 0} km`;
+      }
+      if (trips.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#64748B;">No driver trip logs recorded for selected date.</td></tr>';
+        return;
+      }
+      const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
+      tbody.innerHTML = trips.map(t => {
+        const hasAnyPin = [t.morning_start_lat, t.morning_college_lat, t.evening_start_lat, t.evening_end_lat].some(v => v != null);
+        return `
+          <tr>
+            <td>
+              <strong style="color:#0F172A;">${this.escapeHtml(t.driver_name)}</strong><br>
+              <span style="font-size:11px; color:#B91C1C; font-weight:700;">🚌 ${this.escapeHtml(t.bus_number)}</span>
+              ${t.route_name ? `<div style="font-size:10.5px; color:#64748B;">${this.escapeHtml(t.route_name)}</div>` : ''}
+            </td>
+            <td style="font-size:11.5px;">
+              <div>Start: <strong>${t.morning_start_time ? this.escapeHtml(this.formatTime(t.morning_start_time)) : '-'}</strong></div>
+              <div>College: <strong>${t.morning_college_time ? this.escapeHtml(this.formatTime(t.morning_college_time)) : '-'}</strong></div>
+            </td>
+            <td style="font-size:11.5px;">
+              <div>College Exit: <strong>${t.evening_start_time ? this.escapeHtml(this.formatTime(t.evening_start_time)) : '-'}</strong></div>
+              <div>End Trip: <strong>${t.evening_end_time ? this.escapeHtml(this.formatTime(t.evening_end_time)) : '-'}</strong></div>
+            </td>
+            <td style="font-weight:700; color:#047857;">${Number(t.morning_km || 0)} km</td>
+            <td style="font-weight:700; color:#1D4ED8;">${Number(t.evening_km || 0)} km</td>
+            <td><span class="status-badge status-present">${Number(t.total_km || 0)} km</span></td>
+            <td>
+              <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                ${hasAnyPin ? `<button type="button" class="loc-chip-btn" onclick="App.openDriverTripMapModal(${t.id})">📍 Map Pins</button>` : '<span style="font-size:11px; color:#94A3B8;">Manual Entry</span>'}
+                ${isAdminOnly ? `<button type="button" class="btn btn-danger btn-sm" onclick="App.deleteAdminDriverTrip(${t.id})" title="Delete Trip">🗑️</button>` : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#DC2626;">${this.escapeHtml(err.message)}</td></tr>`;
+    }
+  },
+
+  async deleteAdminDriverTrip(tripId) {
+    if (!confirm('Remove this driver bus trip log?')) return;
+    try {
+      await API.deleteDriverTrip(tripId);
+      this.showToast('Driver trip log removed.', 'success');
+      await this.loadAdminDriverTrips();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async openDriverTripMapModal(tripId) {
+    const t = this._adminDriverTripsMap?.[tripId];
+    const modal = document.getElementById('locationMapModal');
+    const titleEl = document.getElementById('locationMapTitle');
+    const subEl = document.getElementById('locationMapSubtitle');
+    const cardsEl = document.getElementById('locationMapCards');
+    if (!t || !modal || !cardsEl) return;
+
+    modal.style.display = 'flex';
+    const campus = this.adminCampusConfig || {
+      latitude: this.CAMPUS_LAT,
+      longitude: this.CAMPUS_LNG,
+      radiusMeters: this.CAMPUS_RADIUS_METERS,
+      name: 'KCAS Campus'
+    };
+    if (titleEl) titleEl.textContent = `🚌 ${t.bus_number} • ${t.driver_name}`;
+    if (subEl) subEl.textContent = `${t.date} • Morning ${Number(t.morning_km || 0)} km + Evening ${Number(t.evening_km || 0)} km = ${Number(t.total_km || 0)} km`;
+
+    const checkpoints = [
+      { kind: 'ms', lat: t.morning_start_lat, lng: t.morning_start_lng, addr: t.morning_start_address, time: t.morning_start_time, title: '🌅 Morning Bus Start', color: '#059669', cls: 'checkin' },
+      { kind: 'mc', lat: t.morning_college_lat, lng: t.morning_college_lng, addr: t.morning_college_address, time: t.morning_college_time, title: '🏫 Morning College Arrival', color: '#B91C1C', cls: 'checkin' },
+      { kind: 'es', lat: t.evening_start_lat, lng: t.evening_start_lng, addr: t.evening_start_address, time: t.evening_start_time, title: '🌇 Evening College Departure', color: '#2563EB', cls: 'checkout' },
+      { kind: 'ee', lat: t.evening_end_lat, lng: t.evening_end_lng, addr: t.evening_end_address, time: t.evening_end_time, title: '🏁 Evening Trip End', color: '#7C3AED', cls: 'checkout' }
+    ].filter(c => c.lat != null && c.lng != null);
+
+    const pins = checkpoints.map(c => ({
+      kind: c.kind,
+      lat: Number(c.lat),
+      lng: Number(c.lng),
+      title: `${c.title} (${t.bus_number})`,
+      subtitle: `${c.time ? this.formatTime(c.time) + ' • ' : ''}${c.addr || ''}`,
+      color: c.color
+    }));
+
+    cardsEl.innerHTML = checkpoints.length > 0
+      ? checkpoints.map(c => `
+        <div class="loc-pin-card ${c.cls}">
+          <div style="font-weight:800; color:#0F172A; margin-bottom:3px;">${this.escapeHtml(c.title)}${c.time ? ' (' + this.escapeHtml(this.formatTime(c.time)) + ')' : ''}</div>
+          <div><strong>Place:</strong> ${this.escapeHtml(c.addr || `${Number(c.lat).toFixed(5)}, ${Number(c.lng).toFixed(5)}`)}</div>
+          <div><strong>Exact GPS:</strong> <code>${Number(c.lat).toFixed(6)}, ${Number(c.lng).toFixed(6)}</code></div>
+          <a href="https://www.google.com/maps?q=${Number(c.lat)},${Number(c.lng)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:6px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open in Google Maps</a>
+        </div>
+      `).join('')
+      : '<div style="grid-column:1/-1; text-align:center; padding:14px; color:#64748B;">No GPS coordinates captured on this trip yet.</div>';
+
+    await this.renderPunchLeafletMap(pins, campus, 'both');
+  },
+
+  shareDriverTripsWhatsApp() {
+    const trips = this._adminDriverTripsCache || [];
+    const dateVal = document.getElementById('adminDriverTripDate')?.value || this.adminTodayStr || '';
+    if (trips.length === 0) {
+      this.showToast('No driver trips loaded for selected date.', 'info');
+      return;
+    }
+    const lines = trips.map((t, idx) =>
+      `${idx + 1}. ${t.bus_number} (${t.driver_name}): AM ${t.morning_start_time || '-'}➔${t.morning_college_time || '-'} (${Number(t.morning_km || 0)}km) | PM ${t.evening_start_time || '-'}➔${t.evening_end_time || '-'} (${Number(t.evening_km || 0)}km) | Total: ${Number(t.total_km || 0)}km`
+    ).join('\n');
+    this.shareWhatsAppText(`*KCAS Bus Driver Trip Report (${dateVal})*\n${lines}`);
   }
 };
 

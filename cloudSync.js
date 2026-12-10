@@ -57,6 +57,7 @@ const BACKUP_TABLES = [
   'staff_attendance_corrections',
   'password_reset_requests',
   'gate_visitor_logs',
+  'driver_bus_trips',
   'period_substitutions',
   'attendance_sessions',
   'staff_allocations',

@@ -110,7 +110,7 @@ function initSchema() {
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
       salt TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin', 'principal', 'vice_principal', 'hod', 'assistant_professor', 'staff', 'office_staff', 'lab_staff', 'watchman', 'student')),
+      role TEXT NOT NULL CHECK(role IN ('admin', 'principal', 'vice_principal', 'hod', 'assistant_professor', 'staff', 'office_staff', 'lab_staff', 'watchman', 'driver', 'student')),
       full_name TEXT NOT NULL,
       email TEXT,
       phone TEXT,
@@ -437,6 +437,45 @@ function runMigrations() {
         created_at TEXT DEFAULT (datetime('now', 'localtime')),
         FOREIGN KEY (bus_id) REFERENCES college_buses(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS driver_bus_trips (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        driver_id INTEGER NOT NULL,
+        driver_name TEXT NOT NULL,
+        bus_id INTEGER,
+        bus_number TEXT NOT NULL,
+        route_name TEXT,
+        date TEXT NOT NULL,
+        morning_start_time TEXT,
+        morning_start_lat REAL,
+        morning_start_lng REAL,
+        morning_start_address TEXT,
+        morning_college_time TEXT,
+        morning_college_lat REAL,
+        morning_college_lng REAL,
+        morning_college_address TEXT,
+        morning_start_odo REAL,
+        morning_end_odo REAL,
+        morning_km REAL DEFAULT 0,
+        evening_start_time TEXT,
+        evening_start_lat REAL,
+        evening_start_lng REAL,
+        evening_start_address TEXT,
+        evening_end_time TEXT,
+        evening_end_lat REAL,
+        evening_end_lng REAL,
+        evening_end_address TEXT,
+        evening_start_odo REAL,
+        evening_end_odo REAL,
+        evening_km REAL DEFAULT 0,
+        total_km REAL DEFAULT 0,
+        notes TEXT,
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (bus_id) REFERENCES college_buses(id) ON DELETE SET NULL,
+        UNIQUE(driver_id, date)
+      );
     `);
 
     // 2. Ensure all user columns exist first
@@ -449,15 +488,16 @@ function runMigrations() {
       console.log('User column pre-migration note:', colErr.message);
     }
 
-    // 3. Ensure users table allows all faculty, leadership & support staff roles
+    // 3. Ensure users table allows all faculty, leadership & support staff roles (including driver)
     try {
       db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_vp_probe__', 'h', 's', 'vice_principal', 'Probe')").run();
       db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_ap_probe__', 'h', 's', 'assistant_professor', 'Probe')").run();
       db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_wm_probe__', 'h', 's', 'watchman', 'Probe')").run();
-      db.prepare("DELETE FROM users WHERE username IN ('__temp_vp_probe__', '__temp_ap_probe__', '__temp_wm_probe__')").run();
+      db.prepare("INSERT INTO users (username, password_hash, salt, role, full_name) VALUES ('__temp_drv_probe__', 'h', 's', 'driver', 'Probe')").run();
+      db.prepare("DELETE FROM users WHERE username IN ('__temp_vp_probe__', '__temp_ap_probe__', '__temp_wm_probe__', '__temp_drv_probe__')").run();
     } catch (e) {
-      try { db.prepare("DELETE FROM users WHERE username IN ('__temp_vp_probe__', '__temp_ap_probe__', '__temp_wm_probe__')").run(); } catch (ign) {}
-      console.log('Migrating users table check constraint to support Office Staff, Lab Staff, Watchman & Faculty roles...');
+      try { db.prepare("DELETE FROM users WHERE username IN ('__temp_vp_probe__', '__temp_ap_probe__', '__temp_wm_probe__', '__temp_drv_probe__')").run(); } catch (ign) {}
+      console.log('Migrating users table check constraint to support Office Staff, Lab Staff, Watchman, Driver & Faculty roles...');
       try {
         db.exec('PRAGMA foreign_keys = OFF;');
         db.exec(`
@@ -466,7 +506,7 @@ function runMigrations() {
             username TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
             salt TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('admin', 'principal', 'vice_principal', 'hod', 'assistant_professor', 'staff', 'office_staff', 'lab_staff', 'watchman', 'student')),
+            role TEXT NOT NULL CHECK(role IN ('admin', 'principal', 'vice_principal', 'hod', 'assistant_professor', 'staff', 'office_staff', 'lab_staff', 'watchman', 'driver', 'student')),
             full_name TEXT NOT NULL,
             email TEXT,
             phone TEXT,
@@ -475,6 +515,8 @@ function runMigrations() {
             photo_url TEXT,
             department_id INTEGER,
             class_id INTEGER,
+            shift_id INTEGER,
+            assigned_bus_id INTEGER,
             register_number TEXT,
             designation TEXT,
             is_active INTEGER DEFAULT 1,
@@ -488,17 +530,19 @@ function runMigrations() {
         const parentPhoneExpr = curCols.includes('parent_phone') ? 'parent_phone' : 'NULL as parent_phone';
         const addressExpr = curCols.includes('address') ? 'address' : 'NULL as address';
         const photoUrlExpr = curCols.includes('photo_url') ? 'photo_url' : 'NULL as photo_url';
+        const shiftIdExpr = curCols.includes('shift_id') ? 'shift_id' : 'NULL as shift_id';
+        const assignedBusExpr = curCols.includes('assigned_bus_id') ? 'assigned_bus_id' : 'NULL as assigned_bus_id';
 
         db.exec(`
-          INSERT INTO users_migrated (id, username, password_hash, salt, role, full_name, email, phone, parent_phone, address, photo_url, department_id, class_id, register_number, designation, is_active, created_at)
-          SELECT id, username, password_hash, salt, role, full_name, email, phone, ${parentPhoneExpr}, ${addressExpr}, ${photoUrlExpr}, department_id, class_id, register_number, designation, is_active, created_at
+          INSERT INTO users_migrated (id, username, password_hash, salt, role, full_name, email, phone, parent_phone, address, photo_url, department_id, class_id, shift_id, assigned_bus_id, register_number, designation, is_active, created_at)
+          SELECT id, username, password_hash, salt, role, full_name, email, phone, ${parentPhoneExpr}, ${addressExpr}, ${photoUrlExpr}, department_id, class_id, ${shiftIdExpr}, ${assignedBusExpr}, register_number, designation, is_active, created_at
           FROM users;
 
           DROP TABLE users;
           ALTER TABLE users_migrated RENAME TO users;
         `);
         db.exec('PRAGMA foreign_keys = ON;');
-        console.log('Users table schema successfully updated with HOD support!');
+        console.log('Users table schema successfully updated with Support Staff & Driver roles!');
       } catch (migrationErr) {
         console.error('Users table recreation error:', migrationErr.message);
         try { db.exec('PRAGMA foreign_keys = ON;'); } catch (ign) {}
@@ -512,6 +556,7 @@ function runMigrations() {
       if (!finalUserCols.includes('address')) db.exec("ALTER TABLE users ADD COLUMN address TEXT;");
       if (!finalUserCols.includes('photo_url')) db.exec("ALTER TABLE users ADD COLUMN photo_url TEXT;");
       if (!finalUserCols.includes('shift_id')) db.exec("ALTER TABLE users ADD COLUMN shift_id INTEGER;");
+      if (!finalUserCols.includes('assigned_bus_id')) db.exec("ALTER TABLE users ADD COLUMN assigned_bus_id INTEGER;");
 
       const holidayCols = db.prepare("PRAGMA table_info(holidays)").all().map(c => c.name);
       if (!holidayCols.includes('holiday_type')) db.exec("ALTER TABLE holidays ADD COLUMN holiday_type TEXT DEFAULT 'holiday';");
@@ -575,7 +620,7 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.3.2', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.4.0', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('lop_late_rule', 'track_only', 'Monthly LOP rule for late check-ins (track_only or 3_lates_half_day)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('bus_speed_limit_kmh', '60', 'Protrack Bus GPS overspeed alert threshold in km/h')").run();
@@ -603,6 +648,7 @@ function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_gate_visitors_date ON gate_visitor_logs(date, status);
       CREATE INDEX IF NOT EXISTS idx_substitutions_date ON period_substitutions(date, department_id);
       CREATE INDEX IF NOT EXISTS idx_bus_stops_bus ON bus_stops(bus_id, stop_order);
+      CREATE INDEX IF NOT EXISTS idx_driver_trips_date ON driver_bus_trips(date, driver_id);
     `);
   } catch (err) {
     console.error('Migration error:', err);

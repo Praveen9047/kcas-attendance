@@ -651,6 +651,29 @@ const API = {
   async getReportPreview(params = {}) {
     const query = new URLSearchParams(params).toString();
     return this.request(`/api/admin/reports/preview${query ? '?' + query : ''}`);
+  },
+
+  // Bus Driver Morning & Evening Trips / KM Log
+  async getDriverTrips(driverId = null) {
+    return this.request(`/api/driver/trips${driverId ? '?driver_id=' + encodeURIComponent(driverId) : ''}`);
+  },
+
+  async saveDriverTrip(data) {
+    return this.request('/api/driver/trips', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async getAdminDriverTrips(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/api/admin/driver-trips${query ? '?' + query : ''}`);
+  },
+
+  async deleteDriverTrip(tripId) {
+    return this.request(`/api/admin/driver-trips/${tripId}`, {
+      method: 'DELETE'
+    });
   }
 };
 

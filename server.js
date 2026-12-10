@@ -45,6 +45,7 @@ function normalizeUserRole(rawRole) {
   if (r === 'office' || r === 'officestaff' || r === 'office_staff' || r === 'non_teaching' || r === 'clerk') return 'office_staff';
   if (r === 'lab' || r === 'labstaff' || r === 'lab_staff' || r === 'lab_assistant' || r === 'labassistant' || r === 'lab_technician') return 'lab_staff';
   if (r === 'watchman' || r === 'security' || r === 'security_guard' || r === 'guard' || r === 'night_watchman') return 'watchman';
+  if (r === 'driver' || r === 'bus_driver' || r === 'busdriver' || r === 'van_driver' || r === 'transport_driver') return 'driver';
   return r;
 }
 
@@ -80,7 +81,7 @@ const PERIOD_SLOTS = {
 
 const FACULTY_ROLES = ['staff', 'assistant_professor'];
 const TEACHING_ROLES = ['staff', 'assistant_professor', 'hod', 'principal', 'vice_principal'];
-const NON_TEACHING_ROLES = ['office_staff', 'lab_staff', 'watchman'];
+const NON_TEACHING_ROLES = ['office_staff', 'lab_staff', 'watchman', 'driver'];
 const DAILY_CHECKIN_ROLES = [...TEACHING_ROLES, ...NON_TEACHING_ROLES];
 const LEAVE_APPLICANT_ROLES = ['staff', 'assistant_professor', 'hod', ...NON_TEACHING_ROLES];
 const OVERSIGHT_ROLES = ['admin', 'principal', 'vice_principal'];
@@ -93,7 +94,8 @@ const OVERSIGHT_ALLOWED_ADMIN_ROUTES = new Set([
   '/api/admin/reports/preview',
   '/api/admin/reports/export',
   '/api/admin/shifts',
-  '/api/admin/miss-punch'
+  '/api/admin/miss-punch',
+  '/api/admin/driver-trips'
 ]);
 
 function getIstDate(dateObj = new Date()) {
@@ -291,17 +293,10 @@ function buildInstantLocationLabel(lat, lng, distMeters, settings = {}) {
   return `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`;
 }
 
-async function enrichAttendanceLocationAddress(staffId, dateStr, kind, lat, lng, distMeters, settings = {}) {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !staffId || !dateStr) return;
-  const col = kind === 'checkout' ? 'check_out_address' : 'check_in_address';
+async function resolvePlaceAddressAsync(lat, lng, distMeters, applyUpdate) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || typeof applyUpdate !== 'function') return;
   const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
   const campusTag = Number.isFinite(distMeters) ? ` (${distMeters}m from KCAS)` : '';
-
-  const applyUpdate = (addrText) => {
-    try {
-      db.prepare(`UPDATE staff_attendance SET ${col} = ? WHERE staff_id = ? AND date = ?`).run(addrText, staffId, dateStr);
-    } catch {}
-  };
 
   if (geoAddressCache.has(cacheKey)) {
     applyUpdate(`${geoAddressCache.get(cacheKey)}${campusTag}`);
@@ -311,7 +306,7 @@ async function enrichAttendanceLocationAddress(staffId, dateStr, kind, lat, lng,
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`;
     const resp = await fetch(url, {
-      headers: { 'User-Agent': 'KCAS-Attendance/1.3.2 (Krishna College Karur)' },
+      headers: { 'User-Agent': 'KCAS-Attendance/1.4.0 (Krishna College Karur)' },
       signal: AbortSignal.timeout(2200)
     });
     if (!resp.ok) return;
@@ -332,6 +327,66 @@ async function enrichAttendanceLocationAddress(staffId, dateStr, kind, lat, lng,
       applyUpdate(`${formatted}${campusTag}`);
     }
   } catch {}
+}
+
+async function enrichAttendanceLocationAddress(staffId, dateStr, kind, lat, lng, distMeters) {
+  if (!staffId || !dateStr) return;
+  const col = kind === 'checkout' ? 'check_out_address' : 'check_in_address';
+  await resolvePlaceAddressAsync(lat, lng, distMeters, (addrText) => {
+    try {
+      db.prepare(`UPDATE staff_attendance SET ${col} = ? WHERE staff_id = ? AND date = ?`).run(addrText, staffId, dateStr);
+    } catch {}
+  });
+}
+
+async function enrichDriverTripAddress(tripId, colName, lat, lng, distMeters) {
+  const allowedCols = new Set(['morning_start_address', 'morning_college_address', 'evening_start_address', 'evening_end_address']);
+  if (!tripId || !allowedCols.has(colName)) return;
+  await resolvePlaceAddressAsync(lat, lng, distMeters, (addrText) => {
+    try {
+      db.prepare(`UPDATE driver_bus_trips SET ${colName} = ? WHERE id = ?`).run(addrText, tripId);
+    } catch {}
+  });
+}
+
+function resolveTripPhaseKm(startOdoRaw, endOdoRaw, directKmRaw, existingKm = 0, label = 'Trip') {
+  const hasStartOdo = startOdoRaw !== undefined && startOdoRaw !== null && String(startOdoRaw).trim() !== '';
+  const hasEndOdo = endOdoRaw !== undefined && endOdoRaw !== null && String(endOdoRaw).trim() !== '';
+  const startOdo = hasStartOdo ? Number(startOdoRaw) : null;
+  const endOdo = hasEndOdo ? Number(endOdoRaw) : null;
+  if (hasStartOdo && (!Number.isFinite(startOdo) || startOdo < 0)) {
+    return { error: `${label} start odometer reading must be a non-negative number.` };
+  }
+  if (hasEndOdo && (!Number.isFinite(endOdo) || endOdo < 0)) {
+    return { error: `${label} end odometer reading must be a non-negative number.` };
+  }
+  if (hasStartOdo && hasEndOdo) {
+    if (endOdo < startOdo) {
+      return { error: `${label} end odometer (${endOdo}) cannot be less than start odometer (${startOdo}).` };
+    }
+    return {
+      startOdo,
+      endOdo,
+      km: Math.round((endOdo - startOdo) * 100) / 100
+    };
+  }
+  const hasDirectKm = directKmRaw !== undefined && directKmRaw !== null && String(directKmRaw).trim() !== '';
+  if (hasDirectKm) {
+    const kmNum = Number(directKmRaw);
+    if (!Number.isFinite(kmNum) || kmNum < 0 || kmNum > 1000) {
+      return { error: `${label} distance (KM) must be between 0 and 1000.` };
+    }
+    return {
+      startOdo,
+      endOdo,
+      km: Math.round(kmNum * 100) / 100
+    };
+  }
+  return {
+    startOdo,
+    endOdo,
+    km: Number(existingKm) || 0
+  };
 }
 
 function enrichPunchLocationFields(row, campusLat, campusLng, settings = {}) {
@@ -446,7 +501,7 @@ function computeRangePayrollRows({ startDate, endDate, departmentId = '', roleFi
   if (roleFilter === 'teaching') {
     userSql += " AND u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal')";
   } else if (roleFilter === 'support') {
-    userSql += " AND u.role IN ('office_staff', 'lab_staff', 'watchman')";
+    userSql += " AND u.role IN ('office_staff', 'lab_staff', 'watchman', 'driver')";
   } else if (roleFilter && DAILY_CHECKIN_ROLES.includes(roleFilter)) {
     userSql += ' AND u.role = ?';
     uParams.push(roleFilter);
@@ -907,7 +962,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.3.2', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.4.0', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -1171,7 +1226,8 @@ const server = http.createServer(async (req, res) => {
 
           const staffUserRow = db.prepare(`
             SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone, u.address, u.photo_url,
-                   u.photo_url as profile_photo, u.designation, u.department_id, u.is_active, u.created_at,
+                   u.photo_url as profile_photo, u.designation, u.department_id, u.assigned_bus_id,
+                   u.is_active, u.created_at,
                    d.name as department_name, d.code as department_code
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
@@ -1286,6 +1342,16 @@ const server = http.createServer(async (req, res) => {
             ? (db.prepare("SELECT COUNT(*) as count FROM gate_visitor_logs WHERE date = ? AND status = 'inside'").get(today)?.count || 0)
             : 0;
 
+          const driverBuses = auth.role === 'driver'
+            ? db.prepare('SELECT id, bus_number, route_name FROM college_buses WHERE is_active = 1 ORDER BY bus_number ASC').all()
+            : [];
+          const todayDriverTrip = auth.role === 'driver'
+            ? (db.prepare('SELECT * FROM driver_bus_trips WHERE driver_id = ? AND date = ?').get(auth.id, today) || null)
+            : null;
+          const recentDriverTrips = auth.role === 'driver'
+            ? db.prepare('SELECT * FROM driver_bus_trips WHERE driver_id = ? ORDER BY date DESC, id DESC LIMIT 14').all(auth.id)
+            : [];
+
           return sendJson(res, 200, {
             success: true,
             today,
@@ -1304,6 +1370,9 @@ const server = http.createServer(async (req, res) => {
             myMissPunchRequests,
             mySubstitutions,
             todayVisitorsInsideCount,
+            driverBuses,
+            todayDriverTrip,
+            recentDriverTrips,
             leaveBalance,
             leave_balances: leaveBalance,
             activeLeaveToday: activeLeaveToday || null,
@@ -2874,6 +2943,232 @@ const server = http.createServer(async (req, res) => {
       }
 
       // -----------------------------------------------------------
+      // BUS DRIVER MORNING & EVENING TRIP / KM LOG ROUTES
+      // -----------------------------------------------------------
+      if (pathname.startsWith('/api/driver/trips')) {
+        const auth = requireRoleAuth(
+          req,
+          res,
+          ['driver', 'admin'],
+          'Forbidden: Bus Driver or Master Administrator privileges required'
+        );
+        if (!auth) return;
+
+        if (pathname === '/api/driver/trips' && req.method === 'GET') {
+          const today = getIstDate();
+          const targetDriverId = (auth.role === 'admin' && parsedUrl.searchParams.get('driver_id'))
+            ? parseInt(parsedUrl.searchParams.get('driver_id'), 10)
+            : auth.id;
+          const driverRow = db.prepare('SELECT id, full_name, assigned_bus_id FROM users WHERE id = ?').get(targetDriverId);
+          const buses = db.prepare('SELECT id, bus_number, route_name FROM college_buses WHERE is_active = 1 ORDER BY bus_number ASC').all();
+          const todayTrip = db.prepare('SELECT * FROM driver_bus_trips WHERE driver_id = ? AND date = ?').get(targetDriverId, today) || null;
+          const trips = db.prepare('SELECT * FROM driver_bus_trips WHERE driver_id = ? ORDER BY date DESC, id DESC LIMIT 30').all(targetDriverId);
+          return sendJson(res, 200, {
+            success: true,
+            today,
+            assignedBusId: driverRow ? (driverRow.assigned_bus_id || null) : null,
+            buses,
+            todayTrip,
+            trips
+          });
+        }
+
+        if (pathname === '/api/driver/trips' && req.method === 'POST') {
+          const body = await parseJsonBody(req);
+          const today = getIstDate();
+          const nowTime = getIstTime24();
+          const targetDate = (typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim()))
+            ? body.date.trim()
+            : today;
+          const targetDriverId = (auth.role === 'admin' && body.driverId)
+            ? parseInt(body.driverId, 10)
+            : auth.id;
+          const driverUser = db.prepare('SELECT id, full_name, username, role, assigned_bus_id FROM users WHERE id = ?').get(targetDriverId);
+          if (!driverUser) return sendError(res, 404, 'Driver account not found');
+
+          const existing = db.prepare('SELECT * FROM driver_bus_trips WHERE driver_id = ? AND date = ?').get(targetDriverId, targetDate);
+
+          let busId = existing ? existing.bus_id : (driverUser.assigned_bus_id || null);
+          if (body.busId !== undefined) {
+            if (body.busId === '' || body.busId === null) busId = null;
+            else {
+              const pBus = parseInt(body.busId, 10);
+              if (Number.isInteger(pBus) && pBus > 0) busId = pBus;
+            }
+          }
+          const matchedBus = busId ? db.prepare('SELECT id, bus_number, route_name FROM college_buses WHERE id = ?').get(busId) : null;
+          const reqBusNum = typeof body.busNumber === 'string' ? body.busNumber.trim() : '';
+          const reqRouteName = typeof body.routeName === 'string' ? body.routeName.trim() : '';
+          const busNumber = reqBusNum || (matchedBus ? matchedBus.bus_number : '') || (existing ? existing.bus_number : '') || 'College Bus';
+          const routeName = reqRouteName || (matchedBus ? matchedBus.route_name : null) || (existing ? existing.route_name : null);
+
+          const isValidHm = (v) => typeof v === 'string' && /^\d{2}:\d{2}$/.test(v.trim());
+          const cleanHm = (newVal, curVal) => {
+            if (newVal === undefined) return curVal || null;
+            if (newVal === null || String(newVal).trim() === '') return null;
+            return isValidHm(newVal) ? newVal.trim() : null;
+          };
+
+          const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+          const settings = getSettings();
+          const campusLat = parseFloat(settings.campus_latitude || '10.730227');
+          const campusLng = parseFloat(settings.campus_longitude || '78.222307');
+          const hasCoords = body.latitude != null && body.longitude != null &&
+            body.latitude !== '' && body.longitude !== '' &&
+            Number.isFinite(Number(body.latitude)) && Number.isFinite(Number(body.longitude));
+          const pLat = hasCoords ? Number(body.latitude) : null;
+          const pLng = hasCoords ? Number(body.longitude) : null;
+          const pDist = hasCoords ? getDistanceInMeters(pLat, pLng, campusLat, campusLng) : null;
+          const instantAddr = hasCoords ? buildInstantLocationLabel(pLat, pLng, pDist, settings) : null;
+
+          let morningStartTime = cleanHm(body.morningStartTime, existing?.morning_start_time);
+          let morningCollegeTime = cleanHm(body.morningCollegeTime, existing?.morning_college_time);
+          let eveningStartTime = cleanHm(body.eveningStartTime, existing?.evening_start_time);
+          let eveningEndTime = cleanHm(body.eveningEndTime, existing?.evening_end_time);
+
+          let morningStartLat = existing?.morning_start_lat ?? null;
+          let morningStartLng = existing?.morning_start_lng ?? null;
+          let morningStartAddress = existing?.morning_start_address ?? null;
+          let morningCollegeLat = existing?.morning_college_lat ?? null;
+          let morningCollegeLng = existing?.morning_college_lng ?? null;
+          let morningCollegeAddress = existing?.morning_college_address ?? null;
+          let eveningStartLat = existing?.evening_start_lat ?? null;
+          let eveningStartLng = existing?.evening_start_lng ?? null;
+          let eveningStartAddress = existing?.evening_start_address ?? null;
+          let eveningEndLat = existing?.evening_end_lat ?? null;
+          let eveningEndLng = existing?.evening_end_lng ?? null;
+          let eveningEndAddress = existing?.evening_end_address ?? null;
+
+          let geocodeTargetCol = null;
+          let geocodeLabel = 'Trip saved';
+
+          if (action === 'morning_start') {
+            morningStartTime = nowTime;
+            if (hasCoords) {
+              morningStartLat = pLat;
+              morningStartLng = pLng;
+              morningStartAddress = instantAddr;
+              geocodeTargetCol = 'morning_start_address';
+            }
+            geocodeLabel = `Morning Bus Started at ${formatTime12Hr(nowTime)}`;
+          } else if (action === 'morning_college') {
+            morningCollegeTime = nowTime;
+            if (hasCoords) {
+              morningCollegeLat = pLat;
+              morningCollegeLng = pLng;
+              morningCollegeAddress = instantAddr;
+              geocodeTargetCol = 'morning_college_address';
+            }
+            geocodeLabel = `Reached College at ${formatTime12Hr(nowTime)}`;
+          } else if (action === 'evening_start') {
+            eveningStartTime = nowTime;
+            if (hasCoords) {
+              eveningStartLat = pLat;
+              eveningStartLng = pLng;
+              eveningStartAddress = instantAddr;
+              geocodeTargetCol = 'evening_start_address';
+            }
+            geocodeLabel = `Evening Trip Started at ${formatTime12Hr(nowTime)}`;
+          } else if (action === 'evening_end') {
+            eveningEndTime = nowTime;
+            if (hasCoords) {
+              eveningEndLat = pLat;
+              eveningEndLng = pLng;
+              eveningEndAddress = instantAddr;
+              geocodeTargetCol = 'evening_end_address';
+            }
+            geocodeLabel = `Evening Trip Completed at ${formatTime12Hr(nowTime)}`;
+          }
+
+          const rawMorningStartOdo = body.morningStartOdo !== undefined ? body.morningStartOdo : existing?.morning_start_odo;
+          const rawMorningEndOdo = body.morningEndOdo !== undefined ? body.morningEndOdo : existing?.morning_end_odo;
+          const mKmRes = resolveTripPhaseKm(rawMorningStartOdo, rawMorningEndOdo, body.morningKm, existing?.morning_km || 0, 'Morning');
+          if (mKmRes.error) return sendError(res, 400, mKmRes.error);
+
+          const rawEveningStartOdo = body.eveningStartOdo !== undefined ? body.eveningStartOdo : existing?.evening_start_odo;
+          const rawEveningEndOdo = body.eveningEndOdo !== undefined ? body.eveningEndOdo : existing?.evening_end_odo;
+          const eKmRes = resolveTripPhaseKm(rawEveningStartOdo, rawEveningEndOdo, body.eveningKm, existing?.evening_km || 0, 'Evening');
+          if (eKmRes.error) return sendError(res, 400, eKmRes.error);
+
+          const totalKm = Math.round((mKmRes.km + eKmRes.km) * 100) / 100;
+          const notes = body.notes !== undefined ? (String(body.notes || '').trim() || null) : (existing?.notes ?? null);
+
+          let tripId = existing ? existing.id : null;
+          if (existing) {
+            db.prepare(`
+              UPDATE driver_bus_trips SET
+                driver_name = ?, bus_id = ?, bus_number = ?, route_name = ?,
+                morning_start_time = ?, morning_start_lat = ?, morning_start_lng = ?, morning_start_address = ?,
+                morning_college_time = ?, morning_college_lat = ?, morning_college_lng = ?, morning_college_address = ?,
+                morning_start_odo = ?, morning_end_odo = ?, morning_km = ?,
+                evening_start_time = ?, evening_start_lat = ?, evening_start_lng = ?, evening_start_address = ?,
+                evening_end_time = ?, evening_end_lat = ?, evening_end_lng = ?, evening_end_address = ?,
+                evening_start_odo = ?, evening_end_odo = ?, evening_km = ?,
+                total_km = ?, notes = ?, updated_at = datetime('now', 'localtime')
+              WHERE id = ?
+            `).run(
+              driverUser.full_name, busId, busNumber, routeName,
+              morningStartTime, morningStartLat, morningStartLng, morningStartAddress,
+              morningCollegeTime, morningCollegeLat, morningCollegeLng, morningCollegeAddress,
+              mKmRes.startOdo, mKmRes.endOdo, mKmRes.km,
+              eveningStartTime, eveningStartLat, eveningStartLng, eveningStartAddress,
+              eveningEndTime, eveningEndLat, eveningEndLng, eveningEndAddress,
+              eKmRes.startOdo, eKmRes.endOdo, eKmRes.km,
+              totalKm, notes, existing.id
+            );
+          } else {
+            const ins = db.prepare(`
+              INSERT INTO driver_bus_trips (
+                driver_id, driver_name, bus_id, bus_number, route_name, date,
+                morning_start_time, morning_start_lat, morning_start_lng, morning_start_address,
+                morning_college_time, morning_college_lat, morning_college_lng, morning_college_address,
+                morning_start_odo, morning_end_odo, morning_km,
+                evening_start_time, evening_start_lat, evening_start_lng, evening_start_address,
+                evening_end_time, evening_end_lat, evening_end_lng, evening_end_address,
+                evening_start_odo, evening_end_odo, evening_km,
+                total_km, notes
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              targetDriverId, driverUser.full_name, busId, busNumber, routeName, targetDate,
+              morningStartTime, morningStartLat, morningStartLng, morningStartAddress,
+              morningCollegeTime, morningCollegeLat, morningCollegeLng, morningCollegeAddress,
+              mKmRes.startOdo, mKmRes.endOdo, mKmRes.km,
+              eveningStartTime, eveningStartLat, eveningStartLng, eveningStartAddress,
+              eveningEndTime, eveningEndLat, eveningEndLng, eveningEndAddress,
+              eKmRes.startOdo, eKmRes.endOdo, eKmRes.km,
+              totalKm, notes
+            );
+            tripId = Number(ins.lastInsertRowid);
+          }
+
+          if (geocodeTargetCol && tripId && hasCoords) {
+            enrichDriverTripAddress(tripId, geocodeTargetCol, pLat, pLng, pDist).catch(() => {});
+          }
+
+          try {
+            if (action || totalKm > 0) {
+              db.prepare(`
+                INSERT INTO notifications (target_role, title, message, type)
+                VALUES ('admin', ?, ?, 'transport')
+              `).run(
+                `Bus Trip Update • ${busNumber}`,
+                `${driverUser.full_name} (${busNumber}): ${action ? geocodeLabel : `Updated Trip KM (Morning: ${mKmRes.km} km, Evening: ${eKmRes.km} km, Total: ${totalKm} km)`}`
+              );
+            }
+          } catch {}
+
+          const savedTrip = db.prepare('SELECT * FROM driver_bus_trips WHERE id = ?').get(tripId);
+          logAudit(auth.id, auth.username, 'DRIVER_TRIP_LOG', 'driver_bus_trips', tripId, `${busNumber} (${targetDate}): ${action || 'SAVE'} • M:${mKmRes.km}km E:${eKmRes.km}km Total:${totalKm}km`, clientIp);
+
+          return sendJson(res, 200, {
+            success: true,
+            message: action ? `${geocodeLabel} (${busNumber}) recorded!` : `Bus trip & KM saved (Morning: ${mKmRes.km} km, Evening: ${eKmRes.km} km, Total: ${totalKm} km).`,
+            trip: savedTrip
+          });
+        }
+      }
+
+      // -----------------------------------------------------------
       // SUBSTITUTE / PROXY PERIOD ALLOCATION ROUTES
       // -----------------------------------------------------------
       if (pathname.startsWith('/api/substitutions')) {
@@ -3191,14 +3486,15 @@ const server = http.createServer(async (req, res) => {
             JOIN users u ON lr.staff_id = u.id
             LEFT JOIN departments d ON u.department_id = d.id
             WHERE lr.status = 'approved' AND ? BETWEEN lr.from_date AND lr.to_date
-              AND u.role IN ('office_staff', 'lab_staff', 'watchman')
+              AND u.role IN ('office_staff', 'lab_staff', 'watchman', 'driver')
           `).all(today);
           const supportOnLeaveIds = new Set(supportOnLeaveRows.map(l => l.staff_id));
 
           const rawSupportCheckIns = db.prepare(`
-            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, u.shift_id,
+            SELECT u.id, u.username, u.full_name, u.role, u.designation, u.phone, u.shift_id, u.assigned_bus_id,
                    d.name as department_name,
                    sh.name as shift_name, sh.cutoff_time as shift_cutoff, sh.is_night_shift as shift_is_night,
+                   cb.bus_number as assigned_bus_number,
                    sa.check_in_time, sa.check_out_time, COALESCE(sa.status, 'not_checked_in') as status, sa.working_hours,
                    sa.check_in_gps_verified, sa.check_in_face_verified,
                    sa.check_in_lat, sa.check_in_lng, sa.check_in_address, sa.check_in_accuracy_m, sa.check_in_source,
@@ -3208,9 +3504,10 @@ const server = http.createServer(async (req, res) => {
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN shifts sh ON u.shift_id = sh.id
+            LEFT JOIN college_buses cb ON u.assigned_bus_id = cb.id
             LEFT JOIN staff_attendance sa ON sa.staff_id = u.id AND sa.date = ?
-            WHERE u.role IN ('office_staff', 'lab_staff', 'watchman') AND u.is_active = 1
-            ORDER BY CASE u.role WHEN 'office_staff' THEN 1 WHEN 'lab_staff' THEN 2 WHEN 'watchman' THEN 3 ELSE 4 END,
+            WHERE u.role IN ('office_staff', 'lab_staff', 'watchman', 'driver') AND u.is_active = 1
+            ORDER BY CASE u.role WHEN 'office_staff' THEN 1 WHEN 'lab_staff' THEN 2 WHEN 'watchman' THEN 3 WHEN 'driver' THEN 4 ELSE 5 END,
                      sa.check_in_time DESC NULLS LAST, u.full_name ASC
           `).all(today);
 
@@ -3286,6 +3583,8 @@ const server = http.createServer(async (req, res) => {
           const pendingMissPunchCount = db.prepare("SELECT COUNT(*) as count FROM staff_attendance_corrections WHERE status = 'pending'").get().count;
           const pendingPasswordResetCount = db.prepare("SELECT COUNT(*) as count FROM password_reset_requests WHERE status = 'pending'").get().count;
           const todayVisitorsInsideCount = db.prepare("SELECT COUNT(*) as count FROM gate_visitor_logs WHERE date = ? AND status = 'inside'").get(today).count;
+          const driverTripAgg = db.prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(total_km), 0) as sum_km FROM driver_bus_trips WHERE date = ?").get(today) || { cnt: 0, sum_km: 0 };
+          const collegeBuses = db.prepare('SELECT id, bus_number, route_name FROM college_buses WHERE is_active = 1 ORDER BY bus_number ASC').all();
           const todaySubstitutions = db.prepare(`
             SELECT ps.*, ou.full_name as original_staff_name, su.full_name as substitute_staff_name,
                    d.name as department_name, c.name as class_name
@@ -3418,6 +3717,9 @@ const server = http.createServer(async (req, res) => {
             pendingMissPunchCount,
             pendingPasswordResetCount,
             todayVisitorsInsideCount,
+            todayDriverTripsCount: Number(driverTripAgg.cnt || 0),
+            todayDriverTotalKm: Math.round(Number(driverTripAgg.sum_km || 0) * 100) / 100,
+            collegeBuses,
             todaySubstitutions,
             departmentAnalytics,
             recentActivities: recentActivities.slice(0, 25),
@@ -3436,14 +3738,16 @@ const server = http.createServer(async (req, res) => {
           let query = `
             SELECT u.id, u.username, u.role, u.full_name, u.email, u.phone,
                    u.parent_phone, u.address, u.photo_url, u.photo_url as profile_photo,
-                   u.department_id, u.class_id, u.shift_id, u.register_number, u.designation, u.is_active, u.created_at,
+                   u.department_id, u.class_id, u.shift_id, u.assigned_bus_id, u.register_number, u.designation, u.is_active, u.created_at,
                    d.name as department_name, d.code as department_code,
                    c.name as class_name,
-                   sh.name as shift_name, sh.cutoff_time as shift_cutoff
+                   sh.name as shift_name, sh.cutoff_time as shift_cutoff,
+                   cb.bus_number as assigned_bus_number, cb.route_name as assigned_route_name
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN classes c ON u.class_id = c.id
             LEFT JOIN shifts sh ON u.shift_id = sh.id
+            LEFT JOIN college_buses cb ON u.assigned_bus_id = cb.id
             WHERE 1=1
           `;
           const params = [];
@@ -3489,6 +3793,7 @@ const server = http.createServer(async (req, res) => {
           const rawDepartmentId = body.departmentId || body.department_id;
           const rawClassId = body.classId || body.class_id;
           const rawShiftId = body.shiftId || body.shift_id;
+          const rawBusId = body.assignedBusId || body.assigned_bus_id;
           const registerNumber = typeof (body.registerNumber ?? body.register_number) === 'string' ? (body.registerNumber ?? body.register_number).trim().toUpperCase() : null;
           const designation = typeof body.designation === 'string' ? (body.designation.trim() || null) : null;
 
@@ -3526,6 +3831,14 @@ const server = http.createServer(async (req, res) => {
             }
             shiftId = pSh;
           }
+          let assignedBusId = null;
+          if (rawBusId) {
+            const pBus = parseInt(rawBusId, 10);
+            if (!Number.isInteger(pBus) || pBus <= 0 || !db.prepare('SELECT id FROM college_buses WHERE id = ?').get(pBus)) {
+              return sendError(res, 400, 'Selected College Bus does not exist');
+            }
+            assignedBusId = pBus;
+          }
 
           const existing = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username);
           if (existing) {
@@ -3540,13 +3853,14 @@ const server = http.createServer(async (req, res) => {
             staff: 'Assistant Professor',
             office_staff: 'Office Staff',
             lab_staff: 'Lab Staff',
-            watchman: 'Watchman'
+            watchman: 'Watchman',
+            driver: 'Bus Driver'
           };
 
           const pwdData = hashPassword(password);
           const stmt = db.prepare(`
-            INSERT INTO users (username, password_hash, salt, role, full_name, email, phone, parent_phone, address, photo_url, department_id, class_id, shift_id, register_number, designation, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            INSERT INTO users (username, password_hash, salt, role, full_name, email, phone, parent_phone, address, photo_url, department_id, class_id, shift_id, assigned_bus_id, register_number, designation, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
           `);
           const resInsert = stmt.run(
             username,
@@ -3562,6 +3876,7 @@ const server = http.createServer(async (req, res) => {
             departmentId,
             classId,
             shiftId,
+            assignedBusId,
             registerNumber || null,
             designation || defaultDesigMap[role] || 'Staff'
           );
@@ -3583,7 +3898,7 @@ const server = http.createServer(async (req, res) => {
           const body = await parseJsonBody(req);
           const {
             username, role, fullName, email, phone, parentPhone, address,
-            photoUrl, departmentId, classId, shiftId, registerNumber, designation, isActive, newPassword
+            photoUrl, departmentId, classId, shiftId, assignedBusId, registerNumber, designation, isActive, newPassword
           } = body;
 
           const user = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
@@ -3649,6 +3964,19 @@ const server = http.createServer(async (req, res) => {
             }
           }
 
+          let nextAssignedBusId = user.assigned_bus_id ?? null;
+          if (assignedBusId !== undefined) {
+            if (assignedBusId === '' || assignedBusId === null) {
+              nextAssignedBusId = null;
+            } else {
+              const pBus = parseInt(assignedBusId, 10);
+              if (!Number.isInteger(pBus) || pBus <= 0 || !db.prepare('SELECT id FROM college_buses WHERE id = ?').get(pBus)) {
+                return sendError(res, 400, 'Selected College Bus does not exist');
+              }
+              nextAssignedBusId = pBus;
+            }
+          }
+
           const nextIsActive = isActive !== undefined && isActive !== null
             ? ((isActive === true || isActive === 1 || isActive === '1') ? 1 : 0)
             : null;
@@ -3674,6 +4002,7 @@ const server = http.createServer(async (req, res) => {
               department_id = ?,
               class_id = ?,
               shift_id = ?,
+              assigned_bus_id = ?,
               register_number = ?,
               designation = ?,
               is_active = COALESCE(?, is_active)
@@ -3690,6 +4019,7 @@ const server = http.createServer(async (req, res) => {
             nextDeptId,
             nextClassId,
             nextShiftId,
+            nextAssignedBusId,
             nextRegNo,
             nextDesig,
             nextIsActive
@@ -3732,6 +4062,7 @@ const server = http.createServer(async (req, res) => {
             db.prepare('DELETE FROM staff_attendance_corrections WHERE staff_id = ?').run(targetUserId);
             db.prepare('DELETE FROM password_reset_requests WHERE user_id = ?').run(targetUserId);
             db.prepare('DELETE FROM gate_visitor_logs WHERE watchman_id = ?').run(targetUserId);
+            db.prepare('DELETE FROM driver_bus_trips WHERE driver_id = ?').run(targetUserId);
             db.prepare('DELETE FROM period_substitutions WHERE original_staff_id = ? OR substitute_staff_id = ?').run(targetUserId, targetUserId);
             db.prepare('DELETE FROM student_attendance WHERE student_id = ?').run(targetUserId);
             db.prepare('DELETE FROM student_daily_attendance WHERE student_id = ?').run(targetUserId);
@@ -3836,6 +4167,7 @@ const server = http.createServer(async (req, res) => {
               office_staff: 'Office Staff',
               lab_staff: 'Lab Staff',
               watchman: 'Watchman',
+              driver: 'Bus Driver',
               student: 'Student'
             };
 
@@ -4478,6 +4810,58 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { success: true, message: `Dismissed request for '${pr.username}'.` });
         }
 
+        // Driver Bus Trips & KM Logs Monitoring (Admin & Read-Only Principal/VP; Delete Admin Only)
+        if (pathname === '/api/admin/driver-trips' && req.method === 'GET') {
+          const date = parsedUrl.searchParams.get('date') || '';
+          const month = parsedUrl.searchParams.get('month') || '';
+          const driverId = parsedUrl.searchParams.get('driver_id') || '';
+          const busId = parsedUrl.searchParams.get('bus_id') || '';
+          const targetDate = date || (!month && !driverId ? getIstDate() : '');
+
+          let sql = `
+            SELECT dt.*, u.username as driver_username, u.phone as driver_phone, cb.route_name as master_route_name
+            FROM driver_bus_trips dt
+            LEFT JOIN users u ON dt.driver_id = u.id
+            LEFT JOIN college_buses cb ON dt.bus_id = cb.id
+            WHERE 1=1
+          `;
+          const params = [];
+          if (targetDate) { sql += ' AND dt.date = ?'; params.push(targetDate); }
+          if (month) { sql += ' AND dt.date LIKE ?'; params.push(`${month}%`); }
+          if (driverId) { sql += ' AND dt.driver_id = ?'; params.push(parseInt(driverId, 10)); }
+          if (busId) { sql += ' AND dt.bus_id = ?'; params.push(parseInt(busId, 10)); }
+          sql += ' ORDER BY dt.date DESC, dt.bus_number ASC, dt.id DESC LIMIT 200';
+
+          const trips = db.prepare(sql).all(...params);
+          const totalMorningKm = Math.round(trips.reduce((s, r) => s + Number(r.morning_km || 0), 0) * 100) / 100;
+          const totalEveningKm = Math.round(trips.reduce((s, r) => s + Number(r.evening_km || 0), 0) * 100) / 100;
+          const totalCombinedKm = Math.round((totalMorningKm + totalEveningKm) * 100) / 100;
+
+          return sendJson(res, 200, {
+            success: true,
+            date: targetDate || getIstDate(),
+            trips,
+            summary: {
+              totalTrips: trips.length,
+              morningCompletedCount: trips.filter(t => Boolean(t.morning_college_time)).length,
+              eveningCompletedCount: trips.filter(t => Boolean(t.evening_end_time)).length,
+              totalMorningKm,
+              totalEveningKm,
+              totalCombinedKm
+            },
+            canEdit: auth.role === 'admin'
+          });
+        }
+
+        if (pathname.match(/^\/api\/admin\/driver-trips\/(\d+)$/) && req.method === 'DELETE') {
+          const tripId = parseInt(pathname.match(/^\/api\/admin\/driver-trips\/(\d+)$/)[1], 10);
+          const row = db.prepare('SELECT id, bus_number, date, driver_name FROM driver_bus_trips WHERE id = ?').get(tripId);
+          if (!row) return sendError(res, 404, 'Driver trip log not found');
+          db.prepare('DELETE FROM driver_bus_trips WHERE id = ?').run(tripId);
+          logAudit(auth.id, auth.username, 'DELETE_DRIVER_TRIP', 'driver_bus_trips', tripId, `Deleted trip for ${row.driver_name} (${row.bus_number}, ${row.date})`, clientIp);
+          return sendJson(res, 200, { success: true, message: `Removed trip record for ${row.bus_number} (${row.date}).` });
+        }
+
         // Reports Helper & Preview Endpoint (Daily / Monthly / LOP / Dept / Late / Duty)
         const buildAdminReportData = () => {
           const reportType = (parsedUrl.searchParams.get('type') || 'daily').toLowerCase();
@@ -4494,12 +4878,40 @@ const server = http.createServer(async (req, res) => {
             if (roleFilter === 'teaching') {
               sqlRef.val += " AND u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal')";
             } else if (roleFilter === 'support') {
-              sqlRef.val += " AND u.role IN ('office_staff', 'lab_staff', 'watchman')";
+              sqlRef.val += " AND u.role IN ('office_staff', 'lab_staff', 'watchman', 'driver')";
             } else if (roleFilter && DAILY_CHECKIN_ROLES.includes(roleFilter)) {
               sqlRef.val += ' AND u.role = ?';
               paramsRef.push(roleFilter);
             }
           };
+
+          if (reportType === 'driver_trips') {
+            const mKey = month || getIstDate().slice(0, 7);
+            const tripSql = [];
+            let q = `
+              SELECT dt.date as Date,
+                     dt.driver_name as "Driver Name",
+                     COALESCE(u.username, '-') as "Staff ID",
+                     dt.bus_number as "Bus Number",
+                     COALESCE(dt.route_name, '-') as Route,
+                     COALESCE(dt.morning_start_time, '-') as "Morning Start",
+                     COALESCE(dt.morning_college_time, '-') as "College Entry",
+                     COALESCE(dt.morning_km, 0) as "Morning KM",
+                     COALESCE(dt.evening_start_time, '-') as "Evening Start",
+                     COALESCE(dt.evening_end_time, '-') as "Evening End",
+                     COALESCE(dt.evening_km, 0) as "Evening KM",
+                     COALESCE(dt.total_km, 0) as "Total KM",
+                     COALESCE(dt.notes, '-') as Notes
+              FROM driver_bus_trips dt
+              LEFT JOIN users u ON dt.driver_id = u.id
+              WHERE 1=1
+            `;
+            if (fromDate) { q += ' AND dt.date >= ?'; tripSql.push(fromDate); }
+            if (toDate) { q += ' AND dt.date <= ?'; tripSql.push(toDate); }
+            if (!fromDate && !toDate && mKey) { q += ' AND dt.date LIKE ?'; tripSql.push(`${mKey}%`); }
+            q += ' ORDER BY dt.date DESC, dt.bus_number ASC LIMIT 500';
+            return { reportType, month: mKey, rows: db.prepare(q).all(...tripSql) };
+          }
 
           if (reportType === 'weekly') {
             const weekStartParam = parsedUrl.searchParams.get('week_start') || '';
@@ -4679,7 +5091,7 @@ const server = http.createServer(async (req, res) => {
                      'No' as "Face Verified"
               FROM users u
               LEFT JOIN departments d ON u.department_id = d.id
-              WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal', 'office_staff', 'lab_staff', 'watchman') AND u.is_active = 1
+              WHERE u.role IN ('staff', 'assistant_professor', 'hod', 'principal', 'vice_principal', 'office_staff', 'lab_staff', 'watchman', 'driver') AND u.is_active = 1
               ORDER BY u.full_name ASC
             `).all();
           }
