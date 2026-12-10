@@ -1003,7 +1003,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.5.0', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.5.1', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH

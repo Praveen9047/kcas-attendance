@@ -635,7 +635,7 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.5.0', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.5.1', 'Current production application release version')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_casual', '1', 'Monthly Casual Leave (CL) quota per staff')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_medical', '1', 'Monthly Medical Leave (ML) quota per staff')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_on_duty', '2', 'Monthly On Duty (OD) quota per staff')").run();

@@ -2584,6 +2584,67 @@ const App = {
     }).join('');
   },
 
+  buildGoogleMapsWebUrl(lat, lng) {
+    return `https://www.google.com/maps/search/?api=1&query=${Number(lat)},${Number(lng)}`;
+  },
+
+  buildAndroidMapsIntentUrl(lat, lng, label = 'KCAS Location') {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    const cleanLabel = String(label || 'KCAS Location').replace(/[()]/g, ' ').trim();
+    const webUrl = this.buildGoogleMapsWebUrl(nLat, nLng);
+    return `intent://maps.google.com/maps?q=${nLat},${nLng}(${encodeURIComponent(cleanLabel)})#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+  },
+
+  openGoogleMapsPinFromEl(event, el) {
+    if (!el) return false;
+    const lat = el.getAttribute('data-map-lat');
+    const lng = el.getAttribute('data-map-lng');
+    const label = el.getAttribute('data-map-label') || 'KCAS Location';
+    return this.openGoogleMapsPin(event, lat, lng, label);
+  },
+
+  openGoogleMapsPin(event, lat, lng, label = 'KCAS Location') {
+    if (event) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return false;
+
+    const webUrl = this.buildGoogleMapsWebUrl(nLat, nLng);
+    const ua = navigator.userAgent || '';
+    const isAndroid = /Android/i.test(ua);
+    const isWebView = /;\s*wv\b/i.test(ua) || /\bWebView\b/i.test(ua) || (typeof window.ReactNativeWebView !== 'undefined');
+    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+    const isStandalonePwa = Boolean(
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true
+    );
+
+    if (isAndroid && !isWebView) {
+      window.location.href = this.buildAndroidMapsIntentUrl(nLat, nLng, label);
+      return false;
+    }
+
+    if (isAndroid && isWebView) {
+      window.location.href = webUrl;
+      return false;
+    }
+
+    if (isIOS && isStandalonePwa) {
+      window.location.href = webUrl;
+      return false;
+    }
+
+    const win = window.open(webUrl, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      window.location.href = webUrl;
+    }
+    return false;
+  },
+
   formatLocationSourceLabel(src) {
     const s = String(src || '').toLowerCase();
     if (s === 'gps_high') return 'Live Phone GPS';
@@ -4565,7 +4626,7 @@ const App = {
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               ${b.lat != null && b.lng != null ? `
                 <button type="button" class="btn btn-outline btn-sm" onclick="App.focusBusOnMap(${b.id})">📍 Map</button>
-                <a href="${this.escapeHtml(b.googleMapsUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">🗺️ Google Maps</a>
+                <a href="${this.escapeHtml(b.googleMapsUrl)}" data-map-lat="${Number(b.lat)}" data-map-lng="${Number(b.lng)}" data-map-label="${this.escapeHtml(b.busNumber || 'College Bus')}" onclick="return App.openGoogleMapsPinFromEl(event, this)" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">🗺️ Google Maps</a>
                 <button type="button" class="btn btn-light btn-sm" onclick="App.shareBusWhatsApp(${b.id})" title="Share Bus Live Location">📲</button>
               ` : ''}
               <button type="button" class="btn btn-outline btn-sm" onclick="App.openBusStopsModal(${b.id})">🛑 Stops (${stopCount})</button>
@@ -4586,7 +4647,12 @@ const App = {
     if (infoEl) {
       infoEl.textContent = `🚌 ${b.busNumber} • ${Math.round(b.speed)} km/h • ${b.distanceKm ?? '?'} km from KCAS (${b.lat.toFixed(5)}, ${b.lng.toFixed(5)})`;
     }
-    if (extBtn && b.googleMapsUrl) extBtn.href = b.googleMapsUrl;
+    if (extBtn) {
+      extBtn.href = b.googleMapsUrl || this.buildGoogleMapsWebUrl(b.lat, b.lng);
+      extBtn.setAttribute('data-map-lat', String(b.lat));
+      extBtn.setAttribute('data-map-lng', String(b.lng));
+      extBtn.setAttribute('data-map-label', b.busNumber || 'College Bus');
+    }
     if (this._busLeafletMap && this._busLeafletMarkers?.[busId]) {
       this._busLeafletMap.setView([b.lat, b.lng], 15, { animate: true });
       this._busLeafletMarkers[busId].openPopup();
@@ -4635,10 +4701,20 @@ const App = {
     const infoEl = document.getElementById('busGpsSelectedInfo');
     if (tracked.length > 0) {
       const first = tracked[0];
-      if (extBtn && first.googleMapsUrl) extBtn.href = first.googleMapsUrl;
+      if (extBtn) {
+        extBtn.href = first.googleMapsUrl || this.buildGoogleMapsWebUrl(first.lat, first.lng);
+        extBtn.setAttribute('data-map-lat', String(first.lat));
+        extBtn.setAttribute('data-map-lng', String(first.lng));
+        extBtn.setAttribute('data-map-label', first.busNumber || 'College Bus');
+      }
       if (infoEl) infoEl.textContent = `Tracking ${tracked.length} bus(es) live around ${campus?.name || 'KCAS Campus'}`;
     } else {
-      if (extBtn) extBtn.href = `https://www.google.com/maps?q=${cLat},${cLng}`;
+      if (extBtn) {
+        extBtn.href = this.buildGoogleMapsWebUrl(cLat, cLng);
+        extBtn.setAttribute('data-map-lat', String(cLat));
+        extBtn.setAttribute('data-map-lng', String(cLng));
+        extBtn.setAttribute('data-map-label', 'KCAS Campus');
+      }
       if (infoEl) infoEl.textContent = `Showing KCAS Campus Center (${cLat.toFixed(5)}, ${cLng.toFixed(5)})`;
     }
 
@@ -5179,11 +5255,25 @@ const App = {
         };
       }
       if (mapBtn && att && att.check_in_lat != null && att.check_in_lng != null) {
-        mapBtn.href = `https://www.google.com/maps?q=${att.check_in_lat},${att.check_in_lng}`;
+        const inLat = Number(att.check_in_lat);
+        const inLng = Number(att.check_in_lng);
+        const inLbl = `Check-In: ${u.full_name || u.username || 'Staff'}`;
+        mapBtn.href = this.buildGoogleMapsWebUrl(inLat, inLng);
+        mapBtn.setAttribute('data-map-lat', String(inLat));
+        mapBtn.setAttribute('data-map-lng', String(inLng));
+        mapBtn.setAttribute('data-map-label', inLbl);
+        mapBtn.onclick = (e) => this.openGoogleMapsPin(e, inLat, inLng, inLbl);
         mapBtn.style.display = 'inline-flex';
       }
       if (outMapBtn && att && att.check_out_lat != null && att.check_out_lng != null) {
-        outMapBtn.href = `https://www.google.com/maps?q=${att.check_out_lat},${att.check_out_lng}`;
+        const outLat = Number(att.check_out_lat);
+        const outLng = Number(att.check_out_lng);
+        const outLbl = `Check-Out: ${u.full_name || u.username || 'Staff'}`;
+        outMapBtn.href = this.buildGoogleMapsWebUrl(outLat, outLng);
+        outMapBtn.setAttribute('data-map-lat', String(outLat));
+        outMapBtn.setAttribute('data-map-lng', String(outLng));
+        outMapBtn.setAttribute('data-map-label', outLbl);
+        outMapBtn.onclick = (e) => this.openGoogleMapsPin(e, outLat, outLng, outLbl);
         outMapBtn.style.display = 'inline-flex';
       }
     } catch (err) {
@@ -5251,7 +5341,8 @@ const App = {
     if (record && record.check_in_lat != null && record.check_in_lng != null) {
       const inLat = Number(record.check_in_lat);
       const inLng = Number(record.check_in_lng);
-      const gUrl = `https://www.google.com/maps?q=${inLat},${inLng}`;
+      const gUrl = this.buildGoogleMapsWebUrl(inLat, inLng);
+      const inLabel = `Check-In (${fullName})`;
       const inTime = record.check_in_time_12hr || (record.check_in_time ? this.formatTime(record.check_in_time) : '-');
       pins.push({
         kind: 'checkin',
@@ -5271,7 +5362,7 @@ const App = {
           <div><strong>Exact GPS:</strong> <code>${inLat.toFixed(6)}, ${inLng.toFixed(6)}</code></div>
           <div><strong>Campus Distance:</strong> ${record.check_in_distance_m != null ? `${record.check_in_distance_m}m from KCAS Center` : 'Verified'}${record.check_in_accuracy_m != null ? ` • Accuracy: ±${record.check_in_accuracy_m}m` : ''}</div>
           <div><strong>Source:</strong> ${this.escapeHtml(this.formatLocationSourceLabel(record.check_in_source))}</div>
-          <a href="${gUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open Check-In in Google Maps</a>
+          <a href="${gUrl}" data-map-lat="${inLat}" data-map-lng="${inLng}" data-map-label="${this.escapeHtml(inLabel)}" onclick="return App.openGoogleMapsPinFromEl(event, this)" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open Check-In in Google Maps</a>
         </div>
       `);
     }
@@ -5279,7 +5370,8 @@ const App = {
     if (record && record.check_out_lat != null && record.check_out_lng != null) {
       const outLat = Number(record.check_out_lat);
       const outLng = Number(record.check_out_lng);
-      const gUrlOut = `https://www.google.com/maps?q=${outLat},${outLng}`;
+      const gUrlOut = this.buildGoogleMapsWebUrl(outLat, outLng);
+      const outLabel = `Check-Out (${fullName})`;
       const outTime = record.check_out_time_12hr || (record.check_out_time ? this.formatTime(record.check_out_time) : '-');
       pins.push({
         kind: 'checkout',
@@ -5299,7 +5391,7 @@ const App = {
           <div><strong>Exact GPS:</strong> <code>${outLat.toFixed(6)}, ${outLng.toFixed(6)}</code></div>
           <div><strong>Campus Distance:</strong> ${record.check_out_distance_m != null ? `${record.check_out_distance_m}m from KCAS Center` : 'Verified'}${record.check_out_accuracy_m != null ? ` • Accuracy: ±${record.check_out_accuracy_m}m` : ''}</div>
           <div><strong>Source:</strong> ${this.escapeHtml(this.formatLocationSourceLabel(record.check_out_source))}</div>
-          <a href="${gUrlOut}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open Check-Out in Google Maps</a>
+          <a href="${gUrlOut}" data-map-lat="${outLat}" data-map-lng="${outLng}" data-map-label="${this.escapeHtml(outLabel)}" onclick="return App.openGoogleMapsPinFromEl(event, this)" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open Check-Out in Google Maps</a>
         </div>
       `);
     }
@@ -5361,7 +5453,7 @@ const App = {
             <div style="font-weight:800; color:#0F172A;">${this.escapeHtml(c.full_name)} <span class="role-tag" style="background:${this.getRoleTagColor(c.role)}; font-size:9px;">${this.escapeHtml(this.formatRoleLabel(c.role))}</span></div>
             <div style="font-size:11px; color:#047857; margin-top:2px;">📍 In (${this.escapeHtml(inTime)}): ${this.escapeHtml(c.check_in_address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`)}</div>
             ${c.check_out_lat != null ? `<div style="font-size:11px; color:#1D4ED8; margin-top:2px;">🚪 Out (${this.escapeHtml(this.formatTime(c.check_out_time))}): ${this.escapeHtml(c.check_out_address || `${Number(c.check_out_lat).toFixed(5)}, ${Number(c.check_out_lng).toFixed(5)}`)}</div>` : ''}
-            <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="btn btn-outline btn-sm" style="margin-top:6px; width:100%; text-decoration:none; justify-content:center;">🗺️ Google Map</a>
+            <a href="${this.buildGoogleMapsWebUrl(lat, lng)}" data-map-lat="${lat}" data-map-lng="${lng}" data-map-label="${this.escapeHtml(c.full_name || 'Staff')}" target="_blank" rel="noopener noreferrer" onclick="return App.openGoogleMapsPinFromEl(event, this)" class="btn btn-outline btn-sm" style="margin-top:6px; width:100%; text-decoration:none; justify-content:center;">🗺️ Google Map</a>
           </div>
         `);
       }
@@ -5429,8 +5521,9 @@ const App = {
     let focusMarker = null;
 
     pins.forEach(p => {
+      const markerRadius = p.kind === 'checkin' ? 11 : (p.kind === 'checkout' ? 6.5 : 9);
       const m = window.L.circleMarker([p.lat, p.lng], {
-        radius: 9,
+        radius: markerRadius,
         fillColor: p.color || '#059669',
         color: '#FFFFFF',
         weight: 2.5,
@@ -6226,7 +6319,7 @@ const App = {
           <div style="font-weight:800; color:#0F172A; margin-bottom:3px;">${this.escapeHtml(c.title)}${c.time ? ' (' + this.escapeHtml(this.formatTime(c.time)) + ')' : ''}</div>
           <div><strong>Place:</strong> ${this.escapeHtml(c.addr || `${Number(c.lat).toFixed(5)}, ${Number(c.lng).toFixed(5)}`)}</div>
           <div><strong>Exact GPS:</strong> <code>${Number(c.lat).toFixed(6)}, ${Number(c.lng).toFixed(6)}</code></div>
-          <a href="https://www.google.com/maps?q=${Number(c.lat)},${Number(c.lng)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:6px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open in Google Maps</a>
+          <a href="${this.buildGoogleMapsWebUrl(c.lat, c.lng)}" data-map-lat="${Number(c.lat)}" data-map-lng="${Number(c.lng)}" data-map-label="${this.escapeHtml(`${t.bus_number} ${c.title}`)}" onclick="return App.openGoogleMapsPinFromEl(event, this)" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:6px; width:100%; text-decoration:none; justify-content:center;">🗺️ Open in Google Maps</a>
         </div>
       `).join('')
       : '<div style="grid-column:1/-1; text-align:center; padding:14px; color:#64748B;">No GPS coordinates captured on this trip yet.</div>';

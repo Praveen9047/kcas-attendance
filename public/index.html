@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.5.0">
+  <link rel="stylesheet" href="css/style.css?v=1.5.1">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -2242,7 +2242,7 @@
                 <h3 class="card-title" style="color:#B91C1C; font-size:15.5px; font-weight:800;">🗺️ Live Bus Map &amp; Route Position</h3>
                 <span id="busGpsSelectedInfo" style="font-size:11.5px; color:#64748B; display:block; margin-top:2px;">Showing KCAS Campus Center (Palayam Road, Karur)</span>
               </div>
-              <a id="busGpsOpenExternalMapBtn" href="https://www.google.com/maps?q=10.730227,78.222307" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">
+              <a id="busGpsOpenExternalMapBtn" href="https://www.google.com/maps/search/?api=1&query=10.730227,78.222307" data-map-lat="10.730227" data-map-lng="78.222307" data-map-label="KCAS Campus" onclick="return App.openGoogleMapsPinFromEl(event, this)" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="text-decoration:none;">
                 <span>📍 Open in Google Maps</span>
               </a>
             </div>
@@ -2473,7 +2473,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">4. App Information</span>
-              <span class="settings-desc">Version 1.5.0 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.5.1 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -2516,7 +2516,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.5.0
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.5.1
         </div>
       </div>
 
@@ -3033,7 +3033,7 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.5.0 (Release Build 21)</div>
+        <div><strong>Current Version:</strong> 1.5.1 (Release Build 22)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
         <div><strong>Last Updated:</strong> December 10, 2026</div>
         <div><strong>Release Notes (v1.5.0):</strong>
@@ -3345,8 +3345,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.5.0" defer></script>
-  <script src="js/api.js?v=1.5.0" defer></script>
-  <script src="js/app.js?v=1.5.0" defer></script>
+  <script src="js/charts.js?v=1.5.1" defer></script>
+  <script src="js/api.js?v=1.5.1" defer></script>
+  <script src="js/app.js?v=1.5.1" defer></script>
 </body>
 </html>
