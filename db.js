@@ -469,6 +469,9 @@ function runMigrations() {
         evening_end_odo REAL,
         evening_km REAL DEFAULT 0,
         total_km REAL DEFAULT 0,
+        diesel_liters REAL DEFAULT 0,
+        diesel_cost REAL DEFAULT 0,
+        mileage_kmpl REAL DEFAULT 0,
         notes TEXT,
         updated_at TEXT DEFAULT (datetime('now', 'localtime')),
         created_at TEXT DEFAULT (datetime('now', 'localtime')),
@@ -590,6 +593,18 @@ function runMigrations() {
     if (!staffCols.includes('check_out_accuracy_m')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_accuracy_m REAL;");
     if (!staffCols.includes('check_out_source')) db.exec("ALTER TABLE staff_attendance ADD COLUMN check_out_source TEXT;");
 
+    // Driver bus trips fuel/mileage migrations
+    const driverTripCols = db.prepare("PRAGMA table_info(driver_bus_trips)").all().map(c => c.name);
+    if (!driverTripCols.includes('diesel_liters')) db.exec("ALTER TABLE driver_bus_trips ADD COLUMN diesel_liters REAL DEFAULT 0;");
+    if (!driverTripCols.includes('diesel_cost')) db.exec("ALTER TABLE driver_bus_trips ADD COLUMN diesel_cost REAL DEFAULT 0;");
+    if (!driverTripCols.includes('mileage_kmpl')) db.exec("ALTER TABLE driver_bus_trips ADD COLUMN mileage_kmpl REAL DEFAULT 0;");
+
+    // Circular attachment column migrations on notifications
+    const notifCols = db.prepare("PRAGMA table_info(notifications)").all().map(c => c.name);
+    if (!notifCols.includes('attachment_data')) db.exec("ALTER TABLE notifications ADD COLUMN attachment_data TEXT;");
+    if (!notifCols.includes('attachment_name')) db.exec("ALTER TABLE notifications ADD COLUMN attachment_name TEXT;");
+    if (!notifCols.includes('attachment_type')) db.exec("ALTER TABLE notifications ADD COLUMN attachment_type TEXT;");
+
     // 5. Duty session column migrations
     const sessCols = db.prepare("PRAGMA table_info(attendance_sessions)").all().map(c => c.name);
     if (!sessCols.includes('department_id')) db.exec("ALTER TABLE attendance_sessions ADD COLUMN department_id INTEGER;");
@@ -620,7 +635,11 @@ function runMigrations() {
       MONTHLY_LEAVE_QUOTAS.permissions
     );
 
-    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.4.0', 'Current production application release version')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, description) VALUES ('app_version', '1.5.0', 'Current production application release version')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_casual', '1', 'Monthly Casual Leave (CL) quota per staff')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_medical', '1', 'Monthly Medical Leave (ML) quota per staff')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_on_duty', '2', 'Monthly On Duty (OD) quota per staff')").run();
+    db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('leave_quota_permission', '1', 'Monthly Permission (PER) quota per staff')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('weekly_backup_enabled', '1', 'Automatic weekly backup every Sunday (1=ON, 0=OFF)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('lop_late_rule', 'track_only', 'Monthly LOP rule for late check-ins (track_only or 3_lates_half_day)')").run();
     db.prepare("INSERT OR IGNORE INTO settings (key, value, description) VALUES ('bus_speed_limit_kmh', '60', 'Protrack Bus GPS overspeed alert threshold in km/h')").run();

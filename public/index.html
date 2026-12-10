@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="color-scheme" content="light">
-  <link rel="stylesheet" href="css/style.css?v=1.4.0">
+  <link rel="stylesheet" href="css/style.css?v=1.5.0">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#B91C1C">
   <meta name="mobile-web-app-capable" content="yes">
@@ -30,18 +30,21 @@
         </div>
       </a>
 
-      <div class="user-nav" id="headerUserNav" style="display:none;">
-        <button class="btn btn-light btn-sm" id="headerNotifBtn" onclick="App.openNotificationsModal()" title="Notifications" style="position:relative; padding:6px 10px;">
-          <span>🔔</span>
-          <span id="headerNotifBadge" style="display:none; position:absolute; top:-4px; right:-4px; background:#DC2626; color:#fff; font-size:10px; font-weight:800; border-radius:10px; padding:1px 5px;">0</span>
-        </button>
-        <div class="user-badge" id="headerUserBadge" onclick="App.openProfileModal()" style="cursor:pointer;" title="View My Profile">
-          <span class="role-tag" id="headerRoleTag">FACULTY</span>
-          <span id="headerUserName">Loading...</span>
+      <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+        <button type="button" id="langToggleBtn" class="lang-toggle-btn" onclick="App.toggleLanguage()" title="Switch Language (English / தமிழ்)">🌐 தமிழ்</button>
+        <div class="user-nav" id="headerUserNav" style="display:none;">
+          <button class="btn btn-light btn-sm" id="headerNotifBtn" onclick="App.openNotificationsModal()" title="Notifications" style="position:relative; padding:6px 10px;">
+            <span>🔔</span>
+            <span id="headerNotifBadge" style="display:none; position:absolute; top:-4px; right:-4px; background:#DC2626; color:#fff; font-size:10px; font-weight:800; border-radius:10px; padding:1px 5px;">0</span>
+          </button>
+          <div class="user-badge" id="headerUserBadge" onclick="App.openProfileModal()" style="cursor:pointer;" title="View My Profile">
+            <span class="role-tag" id="headerRoleTag">FACULTY</span>
+            <span id="headerUserName">Loading...</span>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="API.logout()" title="Logout">
+            <span data-i18n="signOut">Sign Out</span>
+          </button>
         </div>
-        <button class="btn btn-outline btn-sm" onclick="API.logout()" title="Logout">
-          <span>Sign Out</span>
-        </button>
       </div>
     </div>
   </header>
@@ -153,7 +156,7 @@
       <div class="card" style="border: 2px solid #FECDD3;">
         <div class="card-header" style="background:#FEF2F2; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
-            <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">
+            <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;" data-i18n="biometricTitle">
               🛡️ Daily Biometric Attendance (Face + 100m Campus GPS)
             </h3>
             <span id="staffShiftBadgeBar" style="font-size:11px; color:#64748B; font-weight:600;">Morning Window: 09:50 AM – 10:10 AM • After 10:10 AM marked Late Check-In</span>
@@ -184,16 +187,16 @@
 
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button id="staffCheckInBtn" class="btn btn-primary" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckIn()">
-            <span>📸 Biometric Check-In</span>
+            <span data-i18n="checkInBtn">📸 Biometric Check-In</span>
           </button>
           <button id="staffCheckOutBtn" class="btn btn-outline" style="flex:1; min-width:140px;" onclick="App.triggerStaffDailyCheckOut()" disabled>
-            <span>📸 Biometric Check-Out</span>
+            <span data-i18n="checkOutBtn">📸 Biometric Check-Out</span>
           </button>
           <button id="staffResetCheckInBtn" class="btn btn-light" style="display:none;" onclick="App.resetDailyCheckIn()">
             <span>🔄 Reset Check-In</span>
           </button>
           <button id="staffMissPunchBtn" class="btn btn-outline btn-sm" onclick="App.openMissPunchModal()">
-            <span>⏱️ Miss-Punch Request</span>
+            <span data-i18n="missPunchBtn">⏱️ Miss-Punch Request</span>
           </button>
         </div>
         <div id="staffMyMissPunchList" style="margin-top:10px;"></div>
@@ -203,10 +206,10 @@
       <div class="card">
         <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
-            <h3 class="card-title">🏖️ Monthly Leave Balances & Status</h3>
-            <span style="font-size:11px; color:#64748B; font-weight:600;">Monthly Quota: CL 1 • ML 1 • OD 2 • Permission 1</span>
+            <h3 class="card-title" data-i18n="leaveBalancesTitle">🏖️ Monthly Leave Balances & Status</h3>
+            <span id="staffLeaveQuotaSummary" style="font-size:11px; color:#64748B; font-weight:600;">Monthly Quota: CL 1 • ML 1 • OD 2 • Permission 1</span>
           </div>
-          <button class="btn btn-outline btn-sm" onclick="App.openApplyLeaveModal()">+ Apply Leave</button>
+          <button class="btn btn-outline btn-sm" onclick="App.openApplyLeaveModal()" data-i18n="applyLeaveBtn">+ Apply Leave</button>
         </div>
         <div class="leave-grid">
           <div class="leave-card">
@@ -396,8 +399,8 @@
       <div class="card" id="watchmanVisitorSection" style="display:none; border:2px solid #FDE68A;">
         <div class="card-header" style="background:#FFFBEB; margin:-20px -20px 14px -20px; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
-            <h3 class="card-title" style="color:#B45309; font-size:16px; font-weight:800;">🛂 Campus Gate Visitor &amp; Vehicle Log</h3>
-            <p style="font-size:11.5px; color:#78350F; margin-top:2px;">Log campus visitors, parents, deliveries &amp; vehicles with 1-click Exit tracking.</p>
+            <h3 class="card-title" style="color:#B45309; font-size:16px; font-weight:800;" data-i18n="watchmanTitle">🛂 Campus Gate Visitor &amp; Vehicle Log</h3>
+            <p style="font-size:11.5px; color:#78350F; margin-top:2px;" data-i18n="watchmanSubtitle">Log campus visitors, parents, deliveries &amp; vehicles with 1-click Exit tracking.</p>
           </div>
           <span id="watchmanInsideBadge" class="status-badge status-pending">Inside: 0</span>
         </div>
@@ -405,28 +408,28 @@
         <form id="watchmanVisitorForm" onsubmit="App.handleGateVisitorSubmit(event)" style="margin-bottom:16px;">
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
             <div class="form-group">
-              <label class="form-label" for="visitorNameInput">Visitor Name</label>
+              <label class="form-label" for="visitorNameInput" data-i18n="visitorNameLbl">Visitor Name</label>
               <input type="text" id="visitorNameInput" class="form-input" placeholder="e.g. Karthik / Parcel Delivery" required>
             </div>
             <div class="form-group">
-              <label class="form-label" for="visitorPhoneInput">Mobile Number</label>
+              <label class="form-label" for="visitorPhoneInput" data-i18n="visitorPhoneLbl">Mobile Number</label>
               <input type="tel" id="visitorPhoneInput" class="form-input" placeholder="e.g. 9876543210">
             </div>
             <div class="form-group">
-              <label class="form-label" for="visitorVehicleInput">Vehicle Number (Optional)</label>
+              <label class="form-label" for="visitorVehicleInput" data-i18n="visitorVehicleLbl">Vehicle Number (Optional)</label>
               <input type="text" id="visitorVehicleInput" class="form-input" placeholder="e.g. TN 47 AB 1234">
             </div>
             <div class="form-group">
-              <label class="form-label" for="visitorPurposeInput">Purpose / Visit Reason</label>
+              <label class="form-label" for="visitorPurposeInput" data-i18n="visitorPurposeLbl">Purpose / Visit Reason</label>
               <input type="text" id="visitorPurposeInput" class="form-input" placeholder="e.g. Parent Meeting / Office" required>
             </div>
             <div class="form-group">
-              <label class="form-label" for="visitorMeetInput">Person / Dept to Meet</label>
+              <label class="form-label" for="visitorMeetInput" data-i18n="visitorMeetLbl">Person / Dept to Meet</label>
               <input type="text" id="visitorMeetInput" class="form-input" placeholder="e.g. Principal / CS HOD">
             </div>
           </div>
           <button type="submit" id="visitorSubmitBtn" class="btn btn-primary" style="width:100%; margin-top:6px;">
-            <span>➕ Log Campus Gate Entry</span>
+            <span data-i18n="visitorSubmitBtn">➕ Log Campus Gate Entry</span>
           </button>
         </form>
 
@@ -452,8 +455,8 @@
       <div class="card" id="driverTripSection" style="display:none; border:2px solid #FECDD3;">
         <div class="card-header" style="background:linear-gradient(135deg, #FEF2F2 40%, #FFFBEB 100%); margin:-20px -20px 14px -20px; padding:14px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
-            <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;">🚌 Driver Morning &amp; Evening Bus Trip / KM Log</h3>
-            <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Tap 1-click buttons while starting/reaching or enter Morning &amp; Evening times &amp; KM.</p>
+            <h3 class="card-title" style="color:#B91C1C; font-size:16px; font-weight:800;" data-i18n="driverTitle">🚌 Driver Morning &amp; Evening Bus Trip / KM Log</h3>
+            <p style="font-size:11.5px; color:#64748B; margin-top:2px;" data-i18n="driverSubtitle">Tap 1-click buttons while starting/reaching or enter Morning &amp; Evening times &amp; KM.</p>
           </div>
           <span id="driverTodayTotalKmBadge" class="status-badge status-present">Today Total: 0 km</span>
         </div>
@@ -469,17 +472,17 @@
         <form id="driverTripForm" onsubmit="App.handleDriverTripSubmit(event)" style="margin-bottom:16px;">
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:10px;">
             <div class="form-group">
-              <label class="form-label" for="driverBusSelect">Select Registered Bus (Optional)</label>
+              <label class="form-label" for="driverBusSelect" data-i18n="driverBusSelLbl">Select Registered Bus (Optional)</label>
               <select id="driverBusSelect" class="form-select" onchange="App.handleDriverBusSelectChange()">
                 <option value="">Other / Enter Bus No Below</option>
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label" for="driverBusNumberInput">Bus Number / Name</label>
+              <label class="form-label" for="driverBusNumberInput" data-i18n="driverBusNumLbl">Bus Number / Name</label>
               <input type="text" id="driverBusNumberInput" class="form-input" placeholder="e.g. KCAS Bus 04" required>
             </div>
             <div class="form-group">
-              <label class="form-label" for="driverRouteInput">Route Name</label>
+              <label class="form-label" for="driverRouteInput" data-i18n="driverRouteLbl">Route Name</label>
               <input type="text" id="driverRouteInput" class="form-input" placeholder="e.g. Karur - Palayam Route">
             </div>
           </div>
@@ -487,14 +490,14 @@
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap:12px; margin-bottom:10px;">
             <!-- Morning Trip Box -->
             <div style="background:#ECFDF5; border:1px solid #A7F3D0; border-radius:12px; padding:12px;">
-              <div style="font-size:12.5px; font-weight:800; color:#047857; margin-bottom:8px;">🌅 MORNING TRIP (To College)</div>
+              <div style="font-size:12.5px; font-weight:800; color:#047857; margin-bottom:8px;" data-i18n="driverMorningHeader">🌅 MORNING TRIP (To College)</div>
               <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
                 <div class="form-group">
-                  <label class="form-label" for="driverMorningStartInput">Bus Start Time</label>
+                  <label class="form-label" for="driverMorningStartInput" data-i18n="driverBusStartTimeLbl">Bus Start Time</label>
                   <input type="time" id="driverMorningStartInput" class="form-input">
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="driverMorningCollegeInput">College Entry Time</label>
+                  <label class="form-label" for="driverMorningCollegeInput" data-i18n="driverCollegeEntryTimeLbl">College Entry Time</label>
                   <input type="time" id="driverMorningCollegeInput" class="form-input">
                 </div>
                 <div class="form-group">
@@ -507,21 +510,21 @@
                 </div>
               </div>
               <div class="form-group" style="margin-top:4px; margin-bottom:0;">
-                <label class="form-label" for="driverMorningKmInput">Morning Total KM</label>
+                <label class="form-label" for="driverMorningKmInput" data-i18n="driverMorningKmLbl">Morning Total KM</label>
                 <input type="number" step="0.1" min="0" id="driverMorningKmInput" class="form-input" placeholder="e.g. 35.0" oninput="App.updateDriverCombinedKmDisplay()">
               </div>
             </div>
 
             <!-- Evening Trip Box -->
             <div style="background:#EFF6FF; border:1px solid #BFDBFE; border-radius:12px; padding:12px;">
-              <div style="font-size:12.5px; font-weight:800; color:#1D4ED8; margin-bottom:8px;">🌇 EVENING TRIP (Return)</div>
+              <div style="font-size:12.5px; font-weight:800; color:#1D4ED8; margin-bottom:8px;" data-i18n="driverEveningHeader">🌇 EVENING TRIP (Return)</div>
               <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
                 <div class="form-group">
-                  <label class="form-label" for="driverEveningStartInput">College Exit Time</label>
+                  <label class="form-label" for="driverEveningStartInput" data-i18n="driverCollegeExitTimeLbl">College Exit Time</label>
                   <input type="time" id="driverEveningStartInput" class="form-input">
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="driverEveningEndInput">Trip End Time</label>
+                  <label class="form-label" for="driverEveningEndInput" data-i18n="driverTripEndTimeLbl">Trip End Time</label>
                   <input type="time" id="driverEveningEndInput" class="form-input">
                 </div>
                 <div class="form-group">
@@ -534,19 +537,37 @@
                 </div>
               </div>
               <div class="form-group" style="margin-top:4px; margin-bottom:0;">
-                <label class="form-label" for="driverEveningKmInput">Evening Total KM</label>
+                <label class="form-label" for="driverEveningKmInput" data-i18n="driverEveningKmLbl">Evening Total KM</label>
                 <input type="number" step="0.1" min="0" id="driverEveningKmInput" class="form-input" placeholder="e.g. 36.0" oninput="App.updateDriverCombinedKmDisplay()">
+              </div>
+            </div>
+          </div>
+
+          <!-- Diesel / Fuel & Auto Mileage Row -->
+          <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:10px 12px; margin-bottom:10px;">
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; align-items:end;">
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" for="driverDieselLitersInput" data-i18n="driverDieselLitersLbl">⛽ Diesel Filled (Liters, Opt.)</label>
+                <input type="number" step="0.1" min="0" id="driverDieselLitersInput" class="form-input" placeholder="e.g. 12.5" oninput="App.updateDriverCombinedKmDisplay()">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" for="driverDieselCostInput" data-i18n="driverDieselCostLbl">💵 Diesel Amount (₹, Opt.)</label>
+                <input type="number" step="1" min="0" id="driverDieselCostInput" class="form-input" placeholder="e.g. 1200">
+              </div>
+              <div style="display:flex; flex-direction:column; justify-content:center; min-height:38px;">
+                <span style="font-size:10.5px; color:#92400E; font-weight:700;" data-i18n="driverAutoMileageLbl">Auto Mileage Estimate</span>
+                <span id="driverMileagePreviewBadge" style="font-size:13px; font-weight:800; color:#B45309;">-- km/L</span>
               </div>
             </div>
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#FAF9F9; border:1px solid #E2E8F0; border-radius:10px; padding:8px 12px; margin-bottom:10px; font-size:12.5px;">
             <span id="driverKmLiveSummary" style="font-weight:700; color:#0F172A;">Morning: 0 km + Evening: 0 km = Total: 0 km</span>
-            <input type="text" id="driverTripNotesInput" class="form-input" style="max-width:280px; margin:0;" placeholder="Notes / Diesel filled / Traffic note (Optional)">
+            <input type="text" id="driverTripNotesInput" class="form-input" style="max-width:280px; margin:0;" placeholder="Notes / Fuel station / Traffic note (Optional)">
           </div>
 
           <button type="submit" id="driverTripSaveBtn" class="btn btn-primary" style="width:100%;">
-            <span>💾 Save Today's Bus Trip &amp; KM Details</span>
+            <span data-i18n="driverSaveBtn">💾 Save Today's Bus Trip &amp; KM Details</span>
           </button>
         </form>
 
@@ -559,7 +580,7 @@
                 <th>Evening Trip</th>
                 <th>Morning KM</th>
                 <th>Evening KM</th>
-                <th>Total KM</th>
+                <th>Total KM &amp; Fuel</th>
               </tr>
             </thead>
             <tbody id="driverTripHistoryBody">
@@ -1263,10 +1284,13 @@
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div>
-                <h3 class="card-title">👨‍🏫 Faculty Daily Attendance Today (Face + GPS)</h3>
+                <h3 class="card-title" data-i18n="adminFacultyAttTitle">👨‍🏫 Faculty Daily Attendance Today (Face + GPS)</h3>
                 <p style="font-size:11.5px; color:#64748B; margin-top:2px;">Tap any staff row for Selfie Proof, or tap a <strong>📍 Location</strong> chip to open their exact Check-In / Check-Out map pin.</p>
               </div>
-              <button type="button" id="adminStaffPunchMapBtn" class="btn btn-outline btn-sm" onclick="App.openAllPunchMapModal('teaching')">🗺️ Staff Punch Map</button>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="adminFallbackGpsAlertBadge" class="badge-gps-warn fallback" style="display:none; cursor:pointer;" onclick="App.openAllPunchMapModal('all')" title="Tap to inspect Fallback/Weak GPS check-in pins on map">⚠️ 0 Fallback GPS</button>
+                <button type="button" id="adminStaffPunchMapBtn" class="btn btn-outline btn-sm" onclick="App.openAllPunchMapModal('teaching')">🗺️ Staff Punch Map</button>
+              </div>
             </div>
             <div class="table-container">
               <table class="data-table">
@@ -1988,6 +2012,37 @@
             </div>
           </div>
 
+          <!-- Editable Monthly Leave Quotas Card (Admin Configurable) -->
+          <div id="leaveQuotasSettingsCard" class="card" style="margin-top:16px; border:1.5px solid #A7F3D0;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title" style="color:#047857; font-weight:800;">🏖️ Monthly Leave Quotas (Editable per Month)</h3>
+                <p style="font-size:12px; color:#64748B; margin-top:2px;">Adjust default monthly CL, ML, On Duty &amp; Permission limits for all staff (applies immediately to current month).</p>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap:10px; align-items:end;">
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" for="settingQuotaCL">Casual (CL / mo)</label>
+                <input type="number" step="0.5" min="0" max="31" id="settingQuotaCL" class="form-input" value="1">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" for="settingQuotaML">Medical (ML / mo)</label>
+                <input type="number" step="0.5" min="0" max="31" id="settingQuotaML" class="form-input" value="1">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" for="settingQuotaOD">On Duty (OD / mo)</label>
+                <input type="number" step="0.5" min="0" max="31" id="settingQuotaOD" class="form-input" value="2">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" for="settingQuotaPER">Permission (/ mo)</label>
+                <input type="number" step="0.5" min="0" max="31" id="settingQuotaPER" class="form-input" value="1">
+              </div>
+              <button type="button" id="saveLeaveQuotasBtn" class="btn btn-primary btn-sm" onclick="App.saveLeaveQuotasSetting()">
+                <span>💾 Save Leave Quotas</span>
+              </button>
+            </div>
+          </div>
+
           <!-- College Holidays & Working Saturdays Manager Card -->
           <div id="holidayManagerCard" class="card" style="margin-top:16px; border:1.5px solid #DDD6FE;">
             <div class="card-header">
@@ -2081,6 +2136,17 @@
                   <option value="watchman">Watchman Only</option>
                   <option value="driver">Bus Drivers Only</option>
                 </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="broadcastAttachmentInput">📎 Circular Image / PDF Attachment (Optional, Max 2.5 MB)</label>
+                <input type="file" id="broadcastAttachmentInput" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" class="form-input" onchange="App.handleBroadcastAttachmentChange(event)">
+                <div id="broadcastAttachmentPreview" style="display:none; margin-top:8px; padding:8px 10px; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:8px; font-size:12px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span id="broadcastAttachmentLabel" style="font-weight:700; color:#0F172A;">Attached Circular</span>
+                    <button type="button" class="btn btn-light btn-sm" onclick="App.clearBroadcastAttachment()">✕ Remove</button>
+                  </div>
+                  <img id="broadcastAttachmentImgPreview" src="" alt="Circular Preview" style="display:none; max-height:140px; border-radius:6px; margin-top:6px; border:1px solid #E2E8F0;">
+                </div>
               </div>
               <button type="submit" class="btn btn-primary btn-lg">
                 <span>Send Broadcast Notification</span>
@@ -2311,8 +2377,8 @@
                     <th>Evening Trip (College ➔ End)</th>
                     <th>Morning KM</th>
                     <th>Evening KM</th>
-                    <th>Total KM</th>
-                    <th>Action</th>
+                    <th>Total KM &amp; Fuel</th>
+                    <th>Protrack / Map</th>
                   </tr>
                 </thead>
                 <tbody id="adminDriverTripsTableBody">
@@ -2407,7 +2473,7 @@
             <div class="settings-icon-box">ℹ️</div>
             <div>
               <span class="settings-title" data-base-title="App Information">4. App Information</span>
-              <span class="settings-desc">Version 1.4.0 • Developer details • Release notes</span>
+              <span class="settings-desc">Version 1.5.0 • Developer details • Release notes</span>
             </div>
           </div>
           <span class="settings-arrow">➔</span>
@@ -2450,7 +2516,7 @@
           <span>🌐 karurkrishnacollege.ac.in</span>
         </div>
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #FECDD3; font-size:10.5px; color:#64748B; font-weight:600;">
-          🔒 Official Biometric &amp; GPS Attendance Portal • v1.4.0
+          🔒 Official Biometric &amp; GPS Attendance Portal • v1.5.0
         </div>
       </div>
 
@@ -2967,18 +3033,16 @@
       </div>
       <div style="font-size:13px; color:#0F172A; display:flex; flex-direction:column; gap:8px;">
         <div><strong>Application Name:</strong> KCAS Attendance</div>
-        <div><strong>Current Version:</strong> 1.4.0 (Release Build 20)</div>
+        <div><strong>Current Version:</strong> 1.5.0 (Release Build 21)</div>
         <div><strong>Developer:</strong> KCAS IT Cell & Engineering Team</div>
         <div><strong>Last Updated:</strong> December 10, 2026</div>
-        <div><strong>Release Notes (v1.4.0):</strong>
+        <div><strong>Release Notes (v1.5.0):</strong>
           <ul style="padding-left:18px; margin-top:4px; font-size:12px; color:#475569;">
-            <li>College Bus Driver Role + Self-Service Morning &amp; Evening Bus Trip &amp; KM Log (Start Time, College Entry Time, Evening Start/End, Odometer Auto-KM &amp; Live GPS Map Pins + Admin/Oversight Reports).</li>
-            <li>Exact Check-In &amp; Check-Out GPS Location Tracking with Reverse-Geocoded Address, Accuracy &amp; Distance + Tap-to-Open Interactive Campus Map Modal &amp; Google Maps Pin.</li>
-            <li>Weekly Attendance Summary Report (Mon–Sun grid, Weekly Bar Chart, CSV/Excel/Print &amp; WhatsApp Summary + HOD Dept Weekly Report).</li>
-            <li>College Holidays &amp; Working Saturdays Manager + Shift Timings (General, Morning/Night Watchman, Lab &amp; Office Shifts).</li>
-            <li>Monthly Payroll / LOP Register, On-Screen Report Preview, Excel (.xls) &amp; WhatsApp Summary Share.</li>
-            <li>Check-In Selfie vs Profile Photo &amp; GPS Verification Proof Popup, Miss-Punch Correction Requests &amp; Login Forgot Password Request Queue.</li>
-            <li>Watchman Gate Visitor &amp; Vehicle Log, Faculty Substitute / Proxy Period Allocation &amp; Admin-only Bus Route Stops / Overspeed Alerts.</li>
+            <li>Driver Fuel &amp; Auto Mileage (Diesel Liters, Cost &amp; km/L) + Protrack Live Bus Cross-Check badge &amp; report export.</li>
+            <li>English / Tamil Bilingual Language Toggle (🌐 தமிழ் / EN) in Header across key Driver, Watchman, Check-In &amp; Navigation labels.</li>
+            <li>GPS Fallback &amp; Weak-Signal (&gt;150m accuracy) Warning Badges across Attendance tables, Metric Drawer, Proof &amp; Map Modals.</li>
+            <li>College Circular Broadcast Image &amp; PDF Attachments + Admin Editable Monthly Leave Quotas (CL / ML / OD / PER).</li>
+            <li>Driver Role Morning/Evening Bus Trip &amp; KM Log + Exact Check-In/Check-Out GPS Map Pin Modal &amp; Weekly Mon–Sun Reports.</li>
           </ul>
         </div>
       </div>
@@ -3281,8 +3345,8 @@ kcas_cs_staff2,Dr. M. Mohan,mohan@kcas.edu.in,staff,kcas123"></textarea>
   </nav>
 
   <!-- Scripts -->
-  <script src="js/charts.js?v=1.4.0" defer></script>
-  <script src="js/api.js?v=1.4.0" defer></script>
-  <script src="js/app.js?v=1.4.0" defer></script>
+  <script src="js/charts.js?v=1.5.0" defer></script>
+  <script src="js/api.js?v=1.5.0" defer></script>
+  <script src="js/app.js?v=1.5.0" defer></script>
 </body>
 </html>

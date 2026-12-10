@@ -37,6 +37,114 @@ const App = {
   hodCurrentTab: 'attendance',
   staffCurrentTab: 'duty',
   deferredPrompt: null,
+  currentLang: (typeof localStorage !== 'undefined' && localStorage.getItem('kcas_lang')) || 'en',
+  broadcastAttachment: null,
+
+  I18N_TA: {
+    signOut: 'வெளியேறு',
+    biometricTitle: '🛡️ தினசரி பயோமெட்ரிக் வருகை (முகம் + 100மீ வளாக GPS)',
+    checkInBtn: '📸 வருகை பதிவு (Check-In)',
+    checkOutBtn: '📸 வெளியேறு பதிவு (Check-Out)',
+    missPunchBtn: '⏱️ மிஸ்-பஞ்ச் கோரிக்கை',
+    leaveBalancesTitle: '🏖️ மாதாந்திர விடுப்பு இருப்பு & நிலை',
+    applyLeaveBtn: '+ விடுப்பு விண்ணப்பம்',
+    watchmanTitle: '🛂 வளாக கேட் பார்வையாளர் & வாகனப் பதிவு',
+    watchmanSubtitle: 'பார்வையாளர்கள், பெற்றோர், டெலிவரி & வாகனங்களின் உள்ளே/வெளியே நேரத்தை பதிவு செய்யவும்.',
+    visitorNameLbl: 'பார்வையாளர் பெயர்',
+    visitorPhoneLbl: 'மொபைல் எண்',
+    visitorVehicleLbl: 'வாகன எண் (விருப்பம்)',
+    visitorPurposeLbl: 'வருகை காரணம்',
+    visitorMeetLbl: 'சந்திக்கும் நபர் / துறை',
+    visitorSubmitBtn: '➕ கேட் நுழைவு பதிவு செய்',
+    driverTitle: '🚌 ஓட்டுநர் காலை & மாலை பேருந்து பயணம் / கி.மீ பதிவு',
+    driverSubtitle: 'பேருந்து புறப்படும் / கல்லூரி வரும் நேரங்களை 1-தொடுதலில் பதிவு செய்து கி.மீ & டீசல் விவரம் சேர்க்கவும்.',
+    driverBusSelLbl: 'பேருந்தை தேர்ந்தெடு (விருப்பம்)',
+    driverBusNumLbl: 'பேருந்து எண் / பெயர்',
+    driverRouteLbl: 'வழித்தடப் பெயர்',
+    driverMorningHeader: '🌅 காலை பயணம் (கல்லூரிக்கு)',
+    driverBusStartTimeLbl: 'பேருந்து புறப்பட்ட நேரம்',
+    driverCollegeEntryTimeLbl: 'கல்லூரி வந்த நேரம்',
+    driverMorningKmLbl: 'காலை மொத்த கி.மீ',
+    driverEveningHeader: '🌇 மாலை பயணம் (திரும்புதல்)',
+    driverCollegeExitTimeLbl: 'கல்லூரி புறப்பட்ட நேரம்',
+    driverTripEndTimeLbl: 'பயணம் முடிந்த நேரம்',
+    driverEveningKmLbl: 'மாலை மொத்த கி.மீ',
+    driverDieselLitersLbl: '⛽ டீசல் அளவு (லிட்டர்)',
+    driverDieselCostLbl: '💵 டீசல் தொகை (₹)',
+    driverAutoMileageLbl: 'தானியங்கி மைலேஜ்',
+    driverSaveBtn: '💾 இன்றைய பேருந்து பயணம் & கி.மீ சேமி',
+    adminFacultyAttTitle: '👨‍🏫 பேராசிரியர்கள் தினசரி வருகை (முகம் + GPS)'
+  },
+
+  NAV_TA: {
+    overview: { tab: '📊 கண்ணோட்டம்', mob: 'முகப்பு' },
+    myattendance: { tab: '📸 என் வருகை', mob: 'வருகை' },
+    checkin: { tab: '📸 வருகை / வெளியேறு', mob: 'வருகை' },
+    duty: { tab: '📋 வகுப்பு பணி', mob: 'பணி' },
+    calendar: { tab: '📅 வருகை நாட்காட்டி', mob: 'நாட்காட்டி' },
+    leaves: { tab: '🏖️ விடுப்புகள்', mob: 'விடுப்பு' },
+    periodlogs: { tab: '🏫 வகுப்பு பணிகள்', mob: 'பணிகள்' },
+    users: { tab: '👥 ஊழியர்கள்', mob: 'ஊழியர்' },
+    busgps: { tab: '🚌 பேருந்து GPS', mob: 'பேருந்து' },
+    reports: { tab: '📈 அறிக்கைகள்', mob: 'அறிக்கை' },
+    academics: { tab: '🏛️ துறைகள்', mob: 'துறை' },
+    settings: { tab: '⚙️ அமைப்புகள்', mob: 'அமைப்பு' },
+    attendance: { tab: '🏛️ துறை கண்ணோட்டம்', mob: 'துறை' },
+    monthly: { tab: '📊 மாதாந்திர அறிக்கை', mob: 'அறிக்கை' },
+    more: { tab: '⚙️ மேலும்', mob: 'மேலும்' }
+  },
+
+  toggleLanguage() {
+    this.currentLang = this.currentLang === 'ta' ? 'en' : 'ta';
+    try { localStorage.setItem('kcas_lang', this.currentLang); } catch {}
+    this.applyLanguage();
+    this.showToast(
+      this.currentLang === 'ta' ? 'தமிழ் மொழி மாற்றப்பட்டது (Tamil UI Active)' : 'Switched to English UI',
+      'info'
+    );
+  },
+
+  applyLanguage() {
+    const isTa = this.currentLang === 'ta';
+    const langBtn = document.getElementById('langToggleBtn');
+    if (langBtn) {
+      langBtn.textContent = isTa ? '🌐 EN' : '🌐 தமிழ்';
+      langBtn.classList.toggle('is-tamil', isTa);
+    }
+
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const key = el.getAttribute('data-i18n');
+      if (!el.dataset.i18nEn) el.dataset.i18nEn = el.textContent;
+      if (isTa && this.I18N_TA[key]) {
+        el.textContent = this.I18N_TA[key];
+      } else if (!isTa && el.dataset.i18nEn) {
+        el.textContent = el.dataset.i18nEn;
+      }
+    });
+
+    document.querySelectorAll('#roleTabs .tab-btn[data-nav]').forEach(btn => {
+      const navKey = btn.getAttribute('data-nav');
+      if (!btn.dataset.enText) btn.dataset.enText = btn.textContent;
+      if (isTa && this.NAV_TA[navKey]?.tab) {
+        btn.textContent = this.NAV_TA[navKey].tab;
+      } else if (!isTa && btn.dataset.enText) {
+        btn.textContent = btn.dataset.enText;
+      }
+    });
+
+    document.querySelectorAll('#mobileBottomNav .mobile-nav-item[data-nav]').forEach(btn => {
+      const navKey = btn.getAttribute('data-nav');
+      const spans = btn.querySelectorAll('span');
+      const lblSpan = spans.length > 1 ? spans[1] : null;
+      if (!lblSpan) return;
+      if (!lblSpan.dataset.enText) lblSpan.dataset.enText = lblSpan.textContent;
+      if (isTa && this.NAV_TA[navKey]?.mob) {
+        lblSpan.textContent = this.NAV_TA[navKey].mob;
+      } else if (!isTa && lblSpan.dataset.enText) {
+        lblSpan.textContent = lblSpan.dataset.enText;
+      }
+    });
+  },
 
   // College Timings (10:00 AM - 03:00 PM • 5 Periods • Break 11:40-12:00 • Lunch 12:50-01:30)
   PERIOD_TIME_SLOTS: {
@@ -247,6 +355,7 @@ const App = {
   init() {
     try {
       this.startLiveClock();
+      this.applyLanguage();
 
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -730,6 +839,7 @@ const App = {
         `;
       }
     }
+    this.applyLanguage();
   },
 
   // -------------------------------------------------------------
@@ -937,6 +1047,18 @@ const App = {
       if (ml) ml.textContent = Math.max(0, (lb.medical_leave ?? 1) - (lb.used_medical ?? 0));
       if (od) od.textContent = Math.max(0, (lb.on_duty ?? 2) - (lb.used_on_duty ?? 0));
       if (per) per.textContent = Math.max(0, (lb.permissions ?? 1) - (lb.used_permissions ?? 0));
+      const clMax = lb.casual_leave ?? 1;
+      const mlMax = lb.medical_leave ?? 1;
+      const odMax = lb.on_duty ?? 2;
+      const perMax = lb.permissions ?? 1;
+      const quotaSummary = document.getElementById(`${prefix}LeaveQuotaSummary`);
+      if (quotaSummary) {
+        quotaSummary.textContent = `Monthly Quota: CL ${clMax} • ML ${mlMax} • OD ${odMax} • Permission ${perMax}`;
+      }
+      if (cl?.nextElementSibling) cl.nextElementSibling.textContent = `Casual Leave (${clMax}/mo)`;
+      if (ml?.nextElementSibling) ml.nextElementSibling.textContent = `Medical Leave (${mlMax}/mo)`;
+      if (od?.nextElementSibling) od.nextElementSibling.textContent = `On Duty (${odMax}/mo)`;
+      if (per?.nextElementSibling) per.nextElementSibling.textContent = `Permission (${perMax}/mo)`;
     }
 
     const activeLeaveBanner = document.getElementById(`${prefix}ActiveLeaveBanner`);
@@ -1788,6 +1910,7 @@ const App = {
       const lateMins = s.late_minutes ?? (isLate ? this.getLateMinutes(s.check_in_time) : 0);
       const lateDur = this.formatLateDuration(lateMins);
       const locHtml = this.buildLocationChipsHtml(s);
+      const gpsWarnHtml = this.buildGpsWarningBadgesHtml(s);
       return `
         <tr style="cursor:pointer;" onclick="App.openAttendanceProofModal(${s.id})">
           <td>
@@ -1806,6 +1929,7 @@ const App = {
           <td>${s.check_out_time ? this.formatTime(s.check_out_time) : '<span style="color:#94A3B8;">--:--</span>'}</td>
           <td style="font-size:11px;">
             ${locHtml || (s.check_in_gps_verified ? '<span style="color:#059669;">✓ 100m Campus</span>' : '<span style="color:#94A3B8;">Pending</span>')}
+            ${gpsWarnHtml ? `<div style="margin-top:3px;">${gpsWarnHtml}</div>` : ''}
           </td>
           <td style="font-size:11px;">
             ${s.check_in_face_verified ? '<span style="color:#059669;">✓ Verified</span>' : '<span style="color:#94A3B8;">Pending</span>'}
@@ -2052,6 +2176,17 @@ const App = {
       setMetric('adminMetricOnLeave', st.onLeave ?? st.on_leave ?? 0);
       setMetric('adminMetricNotCheckedIn', st.notCheckedIn ?? st.not_checked_in ?? 0);
       setMetric('adminMetricWorkingNow', st.staffCurrentlyWorking ?? st.currently_working ?? 0);
+
+      const fbBadge = document.getElementById('adminFallbackGpsAlertBadge');
+      if (fbBadge) {
+        const fbCnt = Number(st.fallbackGpsCount || 0);
+        if (fbCnt > 0) {
+          fbBadge.textContent = `⚠️ ${fbCnt} Fallback / Weak GPS`;
+          fbBadge.style.display = 'inline-flex';
+        } else {
+          fbBadge.style.display = 'none';
+        }
+      }
 
       this.adminTodayStr = data.today || '';
       this.adminCampusConfig = data.campus || {
@@ -2413,6 +2548,7 @@ const App = {
           : (isLate ? `⏰ LATE • ${inDisp}` : `✓ IN ${inDisp}`);
         rightBadgeHtml = `<span class="status-badge ${badgeCls}">${this.escapeHtml(statusText)}</span>`;
         const metricLocChips = this.buildLocationChipsHtml(item);
+        const metricWarnHtml = this.buildGpsWarningBadgesHtml(item);
         extraMetaHtml = `
           <div style="font-size:11px; color:#475569; margin-top:4px; display:flex; flex-wrap:wrap; gap:8px;">
             <span><strong>In:</strong> ${this.escapeHtml(inDisp)}</span>
@@ -2420,7 +2556,7 @@ const App = {
             <span><strong>Out:</strong> ${outDisp ? this.escapeHtml(outDisp) : 'Working Now'}</span>
             <span style="color:#059669;">${item.check_in_gps_verified ? '✓ 100m GPS' : 'GPS'} • ${item.check_in_face_verified ? '✓ Face' : 'Face'}</span>
           </div>
-          ${metricLocChips ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:6px;">${metricLocChips}</div>` : ''}
+          ${(metricLocChips || metricWarnHtml) ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">${metricLocChips}${metricWarnHtml}</div>` : ''}
         `;
       } else if (leaveIds.has(item.id)) {
         rightBadgeHtml = `<span class="status-badge" style="background:#EFF6FF; color:#1D4ED8;">🏖️ ON LEAVE</span>`;
@@ -2479,6 +2615,20 @@ const App = {
     return chips.join('');
   },
 
+  buildGpsWarningBadgesHtml(item) {
+    if (!item || !item.is_fallback_or_weak_gps) return '';
+    const badges = [];
+    if (item.check_in_gps_warning) {
+      const isFb = String(item.check_in_source || '').toLowerCase() === 'campus_fallback';
+      badges.push(`<span class="badge-gps-warn ${isFb ? 'fallback' : ''}" title="${this.escapeHtml(item.check_in_warning_reason || 'Fallback GPS')}">⚠️ ${this.escapeHtml(item.check_in_warning_reason || 'Fallback GPS')}</span>`);
+    }
+    if (item.check_out_gps_warning) {
+      const isFbOut = String(item.check_out_source || '').toLowerCase() === 'campus_fallback';
+      badges.push(`<span class="badge-gps-warn ${isFbOut ? 'fallback' : ''}" title="Check-Out: ${this.escapeHtml(item.check_out_warning_reason || 'Weak GPS')}">⚠️ Out: ${this.escapeHtml(item.check_out_warning_reason || 'Weak GPS')}</span>`);
+    }
+    return badges.join(' ');
+  },
+
   buildDailyCheckInRowHtml(l, emptyUnitLabel = '-') {
     const onLeaveToday = Boolean(l.on_leave_today) && !l.check_in_time;
     const st = onLeaveToday ? 'on_leave' : (l.status || (l.check_in_time ? 'present' : 'not_checked_in'));
@@ -2493,6 +2643,7 @@ const App = {
       ? 'ON LEAVE'
       : (isLate ? 'LATE • ' + checkInDisp : this.escapeHtml(st.replace(/_/g, ' ').toUpperCase()));
     const locChips = this.buildLocationChipsHtml(l);
+    const gpsWarnHtml = this.buildGpsWarningBadgesHtml(l);
     return `
       <tr style="cursor:pointer;" onclick="App.openAttendanceProofModal(${l.id})" title="Tap to view Selfie &amp; GPS Verification Proof">
         <td>
@@ -2508,7 +2659,7 @@ const App = {
         <td>${l.check_out_time ? this.formatTime(l.check_out_time) : '-'}</td>
         <td style="font-size:11px; color:${l.check_in_gps_verified ? '#059669' : '#64748B'};">
           <div>${l.check_in_gps_verified ? '✓ 100m GPS' : 'GPS Pending'} • ${l.check_in_face_verified ? '✓ Face' : 'Face Pending'}${l.has_check_in_photo ? ' <span style="color:#B91C1C; font-weight:700;">• 📷 Proof</span>' : ''}</div>
-          ${locChips ? `<div style="display:flex; flex-direction:column; align-items:flex-start; gap:3px; margin-top:2px;">${locChips}</div>` : ''}
+          ${(locChips || gpsWarnHtml) ? `<div style="display:flex; flex-direction:column; align-items:flex-start; gap:3px; margin-top:2px;">${locChips}${gpsWarnHtml}</div>` : ''}
         </td>
         <td><span class="status-badge ${badgeCls}">${statusText}</span></td>
       </tr>
@@ -3587,15 +3738,44 @@ const App = {
         return;
       }
 
-      listContainer.innerHTML = res.notifications.map(n => `
-        <div style="background:${n.is_read ? '#FFFFFF' : '#FEF2F2'}; border:1px solid ${n.is_read ? '#E2E8F0' : '#FECDD3'}; border-radius:10px; padding:12px; position:relative;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <strong style="color:#B91C1C; font-size:13px;">${this.escapeHtml(n.title)}</strong>
-            <span style="font-size:10px; color:#64748B;">${n.created_at}</span>
+      listContainer.innerHTML = res.notifications.map(n => {
+        let attHtml = '';
+        if (n.attachment_data) {
+          const isImg = n.attachment_type === 'image' || /^data:image\//i.test(n.attachment_data);
+          if (isImg) {
+            const pKey = this.cachePhoto(`notif_att_${n.id}`, n.attachment_data, n.title || 'College Circular', n.attachment_name || 'Circular Image');
+            attHtml = `
+              <div class="circular-att-card">
+                <img src="${n.attachment_data}" alt="${this.escapeHtml(n.attachment_name || 'Circular')}" class="circular-att-img" style="cursor:pointer;" onclick="App.openCachedPhoto('${pKey}')">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:6px;">
+                  <span style="font-size:11px; color:#475569; font-weight:700;">🖼️ ${this.escapeHtml(n.attachment_name || 'Circular Image')}</span>
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" class="btn btn-light btn-sm" onclick="App.openCachedPhoto('${pKey}')">🔍 Zoom</button>
+                    <a href="${n.attachment_data}" download="${this.escapeHtml(n.attachment_name || 'circular.jpg')}" class="btn btn-outline btn-sm" style="text-decoration:none;">⬇️ Save</a>
+                  </div>
+                </div>
+              </div>
+            `;
+          } else {
+            attHtml = `
+              <div class="circular-att-card" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span style="font-size:11.5px; color:#0F172A; font-weight:700;">📄 ${this.escapeHtml(n.attachment_name || 'circular.pdf')}</span>
+                <a href="${n.attachment_data}" download="${this.escapeHtml(n.attachment_name || 'circular.pdf')}" class="btn btn-outline btn-sm" style="text-decoration:none;">⬇️ Download Circular PDF</a>
+              </div>
+            `;
+          }
+        }
+        return `
+          <div style="background:${n.is_read ? '#FFFFFF' : '#FEF2F2'}; border:1px solid ${n.is_read ? '#E2E8F0' : '#FECDD3'}; border-radius:10px; padding:12px; position:relative;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong style="color:#B91C1C; font-size:13px;">${this.escapeHtml(n.title)}</strong>
+              <span style="font-size:10px; color:#64748B;">${n.created_at}</span>
+            </div>
+            <p style="font-size:12px; color:#0F172A; margin:0;">${this.escapeHtml(n.message)}</p>
+            ${attHtml}
           </div>
-          <p style="font-size:12px; color:#0F172A; margin:0;">${this.escapeHtml(n.message)}</p>
-        </div>
-      `).join('');
+        `;
+      }).join('');
 
       await this.loadNotificationsCount();
     } catch (e) {}
@@ -3865,6 +4045,61 @@ const App = {
     }
   },
 
+  clearBroadcastAttachment() {
+    this.broadcastAttachment = null;
+    const input = document.getElementById('broadcastAttachmentInput');
+    const prev = document.getElementById('broadcastAttachmentPreview');
+    const img = document.getElementById('broadcastAttachmentImgPreview');
+    if (input) input.value = '';
+    if (prev) prev.style.display = 'none';
+    if (img) {
+      img.src = '';
+      img.style.display = 'none';
+    }
+  },
+
+  async handleBroadcastAttachmentChange(e) {
+    const file = e?.target?.files?.[0];
+    if (!file) {
+      this.clearBroadcastAttachment();
+      return;
+    }
+    const prev = document.getElementById('broadcastAttachmentPreview');
+    const lbl = document.getElementById('broadcastAttachmentLabel');
+    const img = document.getElementById('broadcastAttachmentImgPreview');
+    try {
+      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+        if (file.size > 1.8 * 1024 * 1024) {
+          this.showToast('PDF circular is too large (max 1.8 MB).', 'error');
+          this.clearBroadcastAttachment();
+          return;
+        }
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('Failed to read PDF file'));
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(file);
+        });
+        this.broadcastAttachment = { dataUrl, name: file.name || 'circular.pdf', type: 'pdf' };
+        if (lbl) lbl.textContent = `📄 ${file.name} (${Math.round(file.size / 1024)} KB)`;
+        if (img) { img.src = ''; img.style.display = 'none'; }
+        if (prev) prev.style.display = 'block';
+      } else if (file.type.startsWith('image/')) {
+        const dataUrl = await this.compressImage(file, 1000, 0.78);
+        this.broadcastAttachment = { dataUrl, name: file.name || 'circular.jpg', type: 'image' };
+        if (lbl) lbl.textContent = `🖼️ ${file.name}`;
+        if (img) { img.src = dataUrl; img.style.display = 'block'; }
+        if (prev) prev.style.display = 'block';
+      } else {
+        this.showToast('Only PNG/JPG/WEBP Images or PDF circulars are supported.', 'error');
+        this.clearBroadcastAttachment();
+      }
+    } catch (err) {
+      this.showToast(err.message || 'Could not load circular attachment', 'error');
+      this.clearBroadcastAttachment();
+    }
+  },
+
   async handleSendBroadcast(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (!this.currentUser || this.currentUser.role !== 'admin') {
@@ -3882,14 +4117,21 @@ const App = {
     }
 
     try {
-      await API.broadcastNotification({
+      const payload = {
         title,
         message,
         targetRole
-      });
+      };
+      if (this.broadcastAttachment && this.broadcastAttachment.dataUrl) {
+        payload.attachmentData = this.broadcastAttachment.dataUrl;
+        payload.attachmentName = this.broadcastAttachment.name;
+        payload.attachmentType = this.broadcastAttachment.type;
+      }
+      await API.broadcastNotification(payload);
 
       this.showToast('Broadcast notification sent to all recipients!', 'success');
       document.getElementById('adminBroadcastForm').reset();
+      this.clearBroadcastAttachment();
     } catch (err) {
       this.showToast(err.message, 'error');
     }
@@ -4592,11 +4834,43 @@ const App = {
       const lopObj = settingsList.find(s => s.key === 'lop_late_rule');
       const lopSel = document.getElementById('settingLopLateRuleSelect');
       if (lopSel && lopObj) lopSel.value = lopObj.value || 'track_only';
+      const setQuotaInput = (id, key, defVal) => {
+        const inp = document.getElementById(id);
+        const found = settingsList.find(s => s.key === key);
+        if (inp) inp.value = found && found.value !== '' ? found.value : defVal;
+      };
+      setQuotaInput('settingQuotaCL', 'leave_quota_casual', '1');
+      setQuotaInput('settingQuotaML', 'leave_quota_medical', '1');
+      setQuotaInput('settingQuotaOD', 'leave_quota_on_duty', '2');
+      setQuotaInput('settingQuotaPER', 'leave_quota_permission', '1');
       this.adminHolidaysCache = settingsRes.holidays || [];
       this.renderAdminHolidaysList(this.adminHolidaysCache);
       this.adminShiftsCache = shiftsRes.shifts || [];
       this.renderAdminShiftsList(this.adminShiftsCache);
     } catch (e) {}
+  },
+
+  async saveLeaveQuotasSetting() {
+    if (!this.currentUser || this.currentUser.role !== 'admin') return;
+    const cl = parseFloat(document.getElementById('settingQuotaCL')?.value ?? '1');
+    const ml = parseFloat(document.getElementById('settingQuotaML')?.value ?? '1');
+    const od = parseFloat(document.getElementById('settingQuotaOD')?.value ?? '2');
+    const per = parseFloat(document.getElementById('settingQuotaPER')?.value ?? '1');
+    if ([cl, ml, od, per].some(v => !Number.isFinite(v) || v < 0 || v > 31)) {
+      this.showToast('Please enter valid monthly leave quotas (0 to 31).', 'error');
+      return;
+    }
+    try {
+      await API.updateAdminSettings({
+        leave_quota_casual: String(cl),
+        leave_quota_medical: String(ml),
+        leave_quota_on_duty: String(od),
+        leave_quota_permission: String(per)
+      });
+      this.showToast(`Monthly leave quotas updated (CL ${cl} / ML ${ml} / OD ${od} / PER ${per})!`, 'success');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
   },
 
   async saveLopRuleSetting() {
@@ -4882,7 +5156,9 @@ const App = {
           const outCoords = (att.check_out_lat != null && att.check_out_lng != null)
             ? `${Number(att.check_out_lat).toFixed(6)}, ${Number(att.check_out_lng).toFixed(6)}`
             : null;
+          const warnHtml = this.buildGpsWarningBadgesHtml(att);
           detailsEl.innerHTML = `
+            ${warnHtml ? `<div style="margin-bottom:6px;">${warnHtml}</div>` : ''}
             <div><strong>Check-In:</strong> ${this.escapeHtml(att.check_in_time_12hr || '-')} ${att.late_minutes > 0 ? `(+${att.late_minutes}m late)` : ''} • ${att.check_in_distance_m != null ? `${att.check_in_distance_m}m from KCAS Center` : 'GPS Recorded'}${att.check_in_accuracy_m != null ? ` (±${att.check_in_accuracy_m}m)` : ''}</div>
             <div style="color:#047857; font-size:12px;">📍 <strong>Check-In Exact Location:</strong> ${this.escapeHtml(att.check_in_address || inCoords)} • <code>${this.escapeHtml(inCoords)}</code> (${this.escapeHtml(this.formatLocationSourceLabel(att.check_in_source))})</div>
             <div style="margin-top:4px;"><strong>Check-Out:</strong> ${this.escapeHtml(att.check_out_time_12hr || 'Still working')} ${att.working_hours ? `• Hours: ${att.working_hours} hrs` : ''}${att.check_out_distance_m != null ? ` • ${att.check_out_distance_m}m from KCAS Center` : ''}${att.check_out_accuracy_m != null ? ` (±${att.check_out_accuracy_m}m)` : ''}</div>
@@ -4987,7 +5263,10 @@ const App = {
       });
       cards.push(`
         <div class="loc-pin-card checkin">
-          <div style="font-weight:800; color:#047857; margin-bottom:4px;">🟢 CHECK-IN LOCATION (${this.escapeHtml(inTime)})</div>
+          <div style="font-weight:800; color:#047857; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span>🟢 CHECK-IN LOCATION (${this.escapeHtml(inTime)})</span>
+            ${record.check_in_gps_warning ? `<span class="badge-gps-warn fallback">⚠️ ${this.escapeHtml(record.check_in_warning_reason || 'Fallback GPS')}</span>` : ''}
+          </div>
           <div><strong>Place:</strong> ${this.escapeHtml(record.check_in_address || 'Inside KCAS Campus')}</div>
           <div><strong>Exact GPS:</strong> <code>${inLat.toFixed(6)}, ${inLng.toFixed(6)}</code></div>
           <div><strong>Campus Distance:</strong> ${record.check_in_distance_m != null ? `${record.check_in_distance_m}m from KCAS Center` : 'Verified'}${record.check_in_accuracy_m != null ? ` • Accuracy: ±${record.check_in_accuracy_m}m` : ''}</div>
@@ -5012,7 +5291,10 @@ const App = {
       });
       cards.push(`
         <div class="loc-pin-card checkout">
-          <div style="font-weight:800; color:#1D4ED8; margin-bottom:4px;">🔵 CHECK-OUT LOCATION (${this.escapeHtml(outTime)})</div>
+          <div style="font-weight:800; color:#1D4ED8; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span>🔵 CHECK-OUT LOCATION (${this.escapeHtml(outTime)})</span>
+            ${record.check_out_gps_warning ? `<span class="badge-gps-warn fallback">⚠️ ${this.escapeHtml(record.check_out_warning_reason || 'Fallback GPS')}</span>` : ''}
+          </div>
           <div><strong>Place:</strong> ${this.escapeHtml(record.check_out_address || 'Inside KCAS Campus')}</div>
           <div><strong>Exact GPS:</strong> <code>${outLat.toFixed(6)}, ${outLng.toFixed(6)}</code></div>
           <div><strong>Campus Distance:</strong> ${record.check_out_distance_m != null ? `${record.check_out_distance_m}m from KCAS Center` : 'Verified'}${record.check_out_accuracy_m != null ? ` • Accuracy: ±${record.check_out_accuracy_m}m` : ''}</div>
@@ -5658,6 +5940,8 @@ const App = {
     setVal('driverEveningStartOdo', todayTrip?.evening_start_odo ?? '');
     setVal('driverEveningEndOdo', todayTrip?.evening_end_odo ?? '');
     setVal('driverEveningKmInput', todayTrip?.evening_km || '');
+    setVal('driverDieselLitersInput', todayTrip?.diesel_liters || '');
+    setVal('driverDieselCostInput', todayTrip?.diesel_cost || '');
     setVal('driverTripNotesInput', todayTrip?.notes || '');
 
     const setActionBtnLabel = (id, timeVal, baseText, donePrefix) => {
@@ -5672,6 +5956,7 @@ const App = {
 
     this.updateDriverCombinedKmDisplay();
     this.renderDriverTripHistory(data.recentDriverTrips || []);
+    this.applyLanguage();
   },
 
   handleDriverBusSelectChange() {
@@ -5702,10 +5987,14 @@ const App = {
     const mKm = parseFloat(document.getElementById('driverMorningKmInput')?.value || '0') || 0;
     const eKm = parseFloat(document.getElementById('driverEveningKmInput')?.value || '0') || 0;
     const tot = Math.round((Math.max(0, mKm) + Math.max(0, eKm)) * 100) / 100;
+    const liters = parseFloat(document.getElementById('driverDieselLitersInput')?.value || '0') || 0;
+    const mileage = (liters > 0 && tot > 0) ? Math.round((tot / liters) * 100) / 100 : 0;
     const sumEl = document.getElementById('driverKmLiveSummary');
     const badgeEl = document.getElementById('driverTodayTotalKmBadge');
+    const milEl = document.getElementById('driverMileagePreviewBadge');
     if (sumEl) sumEl.textContent = `Morning: ${Math.max(0, mKm)} km + Evening: ${Math.max(0, eKm)} km = Total: ${tot} km`;
-    if (badgeEl) badgeEl.textContent = `Today Total: ${tot} km`;
+    if (badgeEl) badgeEl.textContent = `Today Total: ${tot} km${mileage > 0 ? ` • ${mileage} km/L` : ''}`;
+    if (milEl) milEl.textContent = mileage > 0 ? `${mileage} km/L` : '-- km/L';
   },
 
   getQuickGpsPosition(timeoutMs = 3500) {
@@ -5771,6 +6060,8 @@ const App = {
         eveningStartOdo: document.getElementById('driverEveningStartOdo')?.value || '',
         eveningEndOdo: document.getElementById('driverEveningEndOdo')?.value || '',
         eveningKm: document.getElementById('driverEveningKmInput')?.value || '',
+        dieselLiters: document.getElementById('driverDieselLitersInput')?.value || '',
+        dieselCost: document.getElementById('driverDieselCostInput')?.value || '',
         notes: document.getElementById('driverTripNotesInput')?.value.trim() || ''
       };
       const res = await API.saveDriverTrip(payload);
@@ -5798,7 +6089,10 @@ const App = {
         <td style="font-size:11.5px;">Exit: ${t.evening_start_time ? this.escapeHtml(this.formatTime(t.evening_start_time)) : '-'}<br>End: ${t.evening_end_time ? this.escapeHtml(this.formatTime(t.evening_end_time)) : '-'}</td>
         <td style="font-weight:700; color:#047857;">${Number(t.morning_km || 0)} km</td>
         <td style="font-weight:700; color:#1D4ED8;">${Number(t.evening_km || 0)} km</td>
-        <td style="font-weight:800; color:#B91C1C;">${Number(t.total_km || 0)} km</td>
+        <td>
+          <div style="font-weight:800; color:#B91C1C;">${Number(t.total_km || 0)} km</div>
+          ${Number(t.diesel_liters || 0) > 0 ? `<div style="font-size:10.5px; color:#B45309; font-weight:700;">⛽ ${Number(t.diesel_liters)}L • ${Number(t.mileage_kmpl || 0)} km/L</div>` : ''}
+        </td>
       </tr>
     `).join('');
   },
@@ -5816,7 +6110,10 @@ const App = {
       trips.forEach(t => { this._adminDriverTripsMap[t.id] = t; });
       const sm = res.summary || {};
       if (summaryEl) {
-        summaryEl.textContent = `Trips: ${sm.totalTrips || 0} • AM Reached: ${sm.morningCompletedCount || 0} • PM Done: ${sm.eveningCompletedCount || 0} • Morning: ${sm.totalMorningKm || 0} km • Evening: ${sm.totalEveningKm || 0} km • Combined: ${sm.totalCombinedKm || 0} km`;
+        const fuelPart = Number(sm.totalDieselLiters || 0) > 0
+          ? ` • ⛽ Diesel: ${sm.totalDieselLiters}L (₹${sm.totalDieselCost || 0}) • Avg Mileage: ${sm.avgMileageKmpl || 0} km/L`
+          : '';
+        summaryEl.textContent = `Trips: ${sm.totalTrips || 0} • AM Reached: ${sm.morningCompletedCount || 0} • PM Done: ${sm.eveningCompletedCount || 0} • Morning: ${sm.totalMorningKm || 0} km • Evening: ${sm.totalEveningKm || 0} km • Combined: ${sm.totalCombinedKm || 0} km${fuelPart}`;
       }
       if (trips.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#64748B;">No driver trip logs recorded for selected date.</td></tr>';
@@ -5825,6 +6122,21 @@ const App = {
       const isAdminOnly = this.currentUser && this.currentUser.role === 'admin';
       tbody.innerHTML = trips.map(t => {
         const hasAnyPin = [t.morning_start_lat, t.morning_college_lat, t.evening_start_lat, t.evening_end_lat].some(v => v != null);
+        let protrackHtml = '';
+        if (t.protrack_linked) {
+          if (t.protrack_has_fix) {
+            const spd = Math.round(Number(t.protrack_speed || 0));
+            const deltaText = t.protrack_driver_delta_m != null
+              ? ` • Δ ${t.protrack_driver_delta_m < 1000 ? t.protrack_driver_delta_m + 'm' : (t.protrack_driver_delta_m / 1000).toFixed(1) + 'km'}`
+              : '';
+            protrackHtml = `<span class="badge-protrack-sync">📡 Protrack: ${spd} km/h${deltaText}</span>`;
+          } else {
+            protrackHtml = `<span class="badge-protrack-sync" style="background:#F8FAFC; color:#475569; border-color:#CBD5E1;">📡 Protrack Linked</span>`;
+          }
+        }
+        const fuelHtml = Number(t.diesel_liters || 0) > 0
+          ? `<div style="font-size:10.5px; color:#B45309; font-weight:700; margin-top:3px;">⛽ ${Number(t.diesel_liters)}L${Number(t.diesel_cost || 0) > 0 ? ` • ₹${Number(t.diesel_cost)}` : ''} • ${Number(t.mileage_kmpl || 0)} km/L</div>`
+          : '';
         return `
           <tr>
             <td>
@@ -5842,11 +6154,17 @@ const App = {
             </td>
             <td style="font-weight:700; color:#047857;">${Number(t.morning_km || 0)} km</td>
             <td style="font-weight:700; color:#1D4ED8;">${Number(t.evening_km || 0)} km</td>
-            <td><span class="status-badge status-present">${Number(t.total_km || 0)} km</span></td>
             <td>
-              <div style="display:flex; gap:5px; flex-wrap:wrap;">
-                ${hasAnyPin ? `<button type="button" class="loc-chip-btn" onclick="App.openDriverTripMapModal(${t.id})">📍 Map Pins</button>` : '<span style="font-size:11px; color:#94A3B8;">Manual Entry</span>'}
-                ${isAdminOnly ? `<button type="button" class="btn btn-danger btn-sm" onclick="App.deleteAdminDriverTrip(${t.id})" title="Delete Trip">🗑️</button>` : ''}
+              <span class="status-badge status-present">${Number(t.total_km || 0)} km</span>
+              ${fuelHtml}
+            </td>
+            <td>
+              <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px;">
+                <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+                  ${hasAnyPin ? `<button type="button" class="loc-chip-btn" onclick="App.openDriverTripMapModal(${t.id})">📍 Map Pins</button>` : '<span style="font-size:11px; color:#94A3B8;">Manual Entry</span>'}
+                  ${isAdminOnly ? `<button type="button" class="btn btn-danger btn-sm" onclick="App.deleteAdminDriverTrip(${t.id})" title="Delete Trip">🗑️</button>` : ''}
+                </div>
+                ${protrackHtml}
               </div>
             </td>
           </tr>
@@ -5924,7 +6242,7 @@ const App = {
       return;
     }
     const lines = trips.map((t, idx) =>
-      `${idx + 1}. ${t.bus_number} (${t.driver_name}): AM ${t.morning_start_time || '-'}➔${t.morning_college_time || '-'} (${Number(t.morning_km || 0)}km) | PM ${t.evening_start_time || '-'}➔${t.evening_end_time || '-'} (${Number(t.evening_km || 0)}km) | Total: ${Number(t.total_km || 0)}km`
+      `${idx + 1}. ${t.bus_number} (${t.driver_name}): AM ${t.morning_start_time || '-'}➔${t.morning_college_time || '-'} (${Number(t.morning_km || 0)}km) | PM ${t.evening_start_time || '-'}➔${t.evening_end_time || '-'} (${Number(t.evening_km || 0)}km) | Total: ${Number(t.total_km || 0)}km${Number(t.diesel_liters || 0) > 0 ? ` | Fuel: ${Number(t.diesel_liters)}L (${Number(t.mileage_kmpl || 0)}km/L)` : ''}`
     ).join('\n');
     this.shareWhatsAppText(`*KCAS Bus Driver Trip Report (${dateVal})*\n${lines}`);
   }

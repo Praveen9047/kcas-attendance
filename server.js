@@ -114,6 +114,20 @@ const MONTHLY_LEAVE_LIMITS = {
   permission: { quotaCol: 'permissions', usedCol: 'used_permissions', max: MONTHLY_LEAVE_QUOTAS.permissions, label: 'Permission (PER)' }
 };
 
+function getConfiguredLeaveQuotas() {
+  const settings = getSettings();
+  const parseQuota = (val, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 && n <= 31 ? n : fallback;
+  };
+  return {
+    casual_leave: parseQuota(settings.leave_quota_casual, MONTHLY_LEAVE_QUOTAS.casual_leave),
+    medical_leave: parseQuota(settings.leave_quota_medical, MONTHLY_LEAVE_QUOTAS.medical_leave),
+    on_duty: parseQuota(settings.leave_quota_on_duty, MONTHLY_LEAVE_QUOTAS.on_duty),
+    permissions: parseQuota(settings.leave_quota_permission, MONTHLY_LEAVE_QUOTAS.permissions)
+  };
+}
+
 function getLeaveMonthKey(dateStr = null) {
   if (dateStr && /^\d{4}-\d{2}/.test(String(dateStr).trim())) {
     return String(dateStr).trim().substring(0, 7);
@@ -140,6 +154,7 @@ function syncMonthlyUsedFromRequests(staffId, monthKey) {
 }
 
 function getOrCreateMonthlyLeaveBalance(staffId, monthKey = getLeaveMonthKey()) {
+  const quotas = getConfiguredLeaveQuotas();
   let bal = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(staffId, monthKey);
   if (!bal) {
     db.prepare(`
@@ -148,20 +163,20 @@ function getOrCreateMonthlyLeaveBalance(staffId, monthKey = getLeaveMonthKey()) 
     `).run(
       staffId,
       monthKey,
-      MONTHLY_LEAVE_QUOTAS.casual_leave,
-      MONTHLY_LEAVE_QUOTAS.medical_leave,
-      MONTHLY_LEAVE_QUOTAS.on_duty,
-      MONTHLY_LEAVE_QUOTAS.permissions
+      quotas.casual_leave,
+      quotas.medical_leave,
+      quotas.on_duty,
+      quotas.permissions
     );
     syncMonthlyUsedFromRequests(staffId, monthKey);
     bal = db.prepare('SELECT * FROM leave_balances WHERE staff_id = ? AND academic_year = ?').get(staffId, monthKey);
   }
   return bal || {
     academic_year: monthKey,
-    casual_leave: MONTHLY_LEAVE_QUOTAS.casual_leave,
-    medical_leave: MONTHLY_LEAVE_QUOTAS.medical_leave,
-    on_duty: MONTHLY_LEAVE_QUOTAS.on_duty,
-    permissions: MONTHLY_LEAVE_QUOTAS.permissions,
+    casual_leave: quotas.casual_leave,
+    medical_leave: quotas.medical_leave,
+    on_duty: quotas.on_duty,
+    permissions: quotas.permissions,
     used_casual: 0,
     used_medical: 0,
     used_on_duty: 0,
@@ -389,6 +404,20 @@ function resolveTripPhaseKm(startOdoRaw, endOdoRaw, directKmRaw, existingKm = 0,
   };
 }
 
+function evaluateGpsWarning(source, accuracyM) {
+  const src = String(source || '').trim().toLowerCase();
+  const acc = (accuracyM != null && accuracyM !== '' && Number.isFinite(Number(accuracyM)))
+    ? Math.round(Number(accuracyM))
+    : null;
+  if (src === 'campus_fallback') {
+    return { flag: true, reason: 'Fallback GPS' };
+  }
+  if (acc !== null && acc > 150) {
+    return { flag: true, reason: `Weak GPS (±${acc}m)` };
+  }
+  return { flag: false, reason: null };
+}
+
 function enrichPunchLocationFields(row, campusLat, campusLng, settings = {}) {
   if (!row) return row;
   const checkInDist = (row.check_in_lat != null && row.check_in_lng != null)
@@ -403,12 +432,24 @@ function enrichPunchLocationFields(row, campusLat, campusLng, settings = {}) {
   const fallbackOutAddr = (row.check_out_lat != null && row.check_out_lng != null)
     ? buildInstantLocationLabel(Number(row.check_out_lat), Number(row.check_out_lng), checkOutDist, settings)
     : null;
+  const inWarn = row.check_in_time
+    ? evaluateGpsWarning(row.check_in_source, row.check_in_accuracy_m)
+    : { flag: false, reason: null };
+  const outWarn = row.check_out_time
+    ? evaluateGpsWarning(row.check_out_source, row.check_out_accuracy_m)
+    : { flag: false, reason: null };
   return {
     ...row,
     check_in_distance_m: checkInDist,
     check_out_distance_m: checkOutDist,
     check_in_address: row.check_in_address || fallbackInAddr,
-    check_out_address: row.check_out_address || fallbackOutAddr
+    check_out_address: row.check_out_address || fallbackOutAddr,
+    check_in_gps_warning: inWarn.flag,
+    check_in_warning_reason: inWarn.reason,
+    check_out_gps_warning: outWarn.flag,
+    check_out_warning_reason: outWarn.reason,
+    is_fallback_or_weak_gps: Boolean(inWarn.flag || outWarn.flag),
+    gps_warning_label: inWarn.reason || outWarn.reason || null
   };
 }
 
@@ -962,7 +1003,7 @@ const server = http.createServer(async (req, res) => {
       // Fast Health Check / Warm-up Endpoint (also runs Sunday weekly catch-up silently if awake)
       if (pathname === '/api/health' && req.method === 'GET') {
         cloudSync.checkAndRunWeeklyBackupIfDue().catch(() => {});
-        return sendJson(res, 200, { success: true, status: 'ok', version: '1.4.0', timestamp: Date.now() });
+        return sendJson(res, 200, { success: true, status: 'ok', version: '1.5.0', timestamp: Date.now() });
       }
 
       // PUBLIC / AUTH
@@ -2524,7 +2565,8 @@ const server = http.createServer(async (req, res) => {
               WHERE staff_id = ? AND leave_type = ? AND status IN ('pending', 'approved') AND from_date LIKE ?
             `).get(auth.id, leaveType, `${monthKey}%`);
             const usedOrPending = Math.max(Number(bal[quotaCfg.usedCol] || 0), Number(claimedRow?.claimed || 0));
-            const limit = Number(bal[quotaCfg.quotaCol] ?? quotaCfg.max);
+            const dynQuotas = getConfiguredLeaveQuotas();
+            const limit = Number(bal[quotaCfg.quotaCol] ?? dynQuotas[quotaCfg.quotaCol] ?? quotaCfg.max);
             const rem = Math.max(0, limit - usedOrPending);
             if (days > rem) {
               return sendError(
@@ -3091,6 +3133,35 @@ const server = http.createServer(async (req, res) => {
           if (eKmRes.error) return sendError(res, 400, eKmRes.error);
 
           const totalKm = Math.round((mKmRes.km + eKmRes.km) * 100) / 100;
+          const rawDieselLiters = body.dieselLiters !== undefined ? body.dieselLiters : body.diesel_liters;
+          let dieselLiters = Number(existing?.diesel_liters || 0);
+          if (rawDieselLiters !== undefined) {
+            if (rawDieselLiters === '' || rawDieselLiters === null) {
+              dieselLiters = 0;
+            } else {
+              const dl = Number(rawDieselLiters);
+              if (!Number.isFinite(dl) || dl < 0 || dl > 500) {
+                return sendError(res, 400, 'Diesel liters must be a valid number between 0 and 500.');
+              }
+              dieselLiters = Math.round(dl * 100) / 100;
+            }
+          }
+          const rawDieselCost = body.dieselCost !== undefined ? body.dieselCost : body.diesel_cost;
+          let dieselCost = Number(existing?.diesel_cost || 0);
+          if (rawDieselCost !== undefined) {
+            if (rawDieselCost === '' || rawDieselCost === null) {
+              dieselCost = 0;
+            } else {
+              const dc = Number(rawDieselCost);
+              if (!Number.isFinite(dc) || dc < 0 || dc > 100000) {
+                return sendError(res, 400, 'Diesel cost must be a valid non-negative amount.');
+              }
+              dieselCost = Math.round(dc * 100) / 100;
+            }
+          }
+          const mileageKmpl = (dieselLiters > 0 && totalKm > 0)
+            ? Math.round((totalKm / dieselLiters) * 100) / 100
+            : 0;
           const notes = body.notes !== undefined ? (String(body.notes || '').trim() || null) : (existing?.notes ?? null);
 
           let tripId = existing ? existing.id : null;
@@ -3104,7 +3175,7 @@ const server = http.createServer(async (req, res) => {
                 evening_start_time = ?, evening_start_lat = ?, evening_start_lng = ?, evening_start_address = ?,
                 evening_end_time = ?, evening_end_lat = ?, evening_end_lng = ?, evening_end_address = ?,
                 evening_start_odo = ?, evening_end_odo = ?, evening_km = ?,
-                total_km = ?, notes = ?, updated_at = datetime('now', 'localtime')
+                total_km = ?, diesel_liters = ?, diesel_cost = ?, mileage_kmpl = ?, notes = ?, updated_at = datetime('now', 'localtime')
               WHERE id = ?
             `).run(
               driverUser.full_name, busId, busNumber, routeName,
@@ -3114,7 +3185,7 @@ const server = http.createServer(async (req, res) => {
               eveningStartTime, eveningStartLat, eveningStartLng, eveningStartAddress,
               eveningEndTime, eveningEndLat, eveningEndLng, eveningEndAddress,
               eKmRes.startOdo, eKmRes.endOdo, eKmRes.km,
-              totalKm, notes, existing.id
+              totalKm, dieselLiters, dieselCost, mileageKmpl, notes, existing.id
             );
           } else {
             const ins = db.prepare(`
@@ -3126,8 +3197,8 @@ const server = http.createServer(async (req, res) => {
                 evening_start_time, evening_start_lat, evening_start_lng, evening_start_address,
                 evening_end_time, evening_end_lat, evening_end_lng, evening_end_address,
                 evening_start_odo, evening_end_odo, evening_km,
-                total_km, notes
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                total_km, diesel_liters, diesel_cost, mileage_kmpl, notes
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `).run(
               targetDriverId, driverUser.full_name, busId, busNumber, routeName, targetDate,
               morningStartTime, morningStartLat, morningStartLng, morningStartAddress,
@@ -3136,7 +3207,7 @@ const server = http.createServer(async (req, res) => {
               eveningStartTime, eveningStartLat, eveningStartLng, eveningStartAddress,
               eveningEndTime, eveningEndLat, eveningEndLng, eveningEndAddress,
               eKmRes.startOdo, eKmRes.endOdo, eKmRes.km,
-              totalKm, notes
+              totalKm, dieselLiters, dieselCost, mileageKmpl, notes
             );
             tripId = Number(ins.lastInsertRowid);
           }
@@ -3145,24 +3216,25 @@ const server = http.createServer(async (req, res) => {
             enrichDriverTripAddress(tripId, geocodeTargetCol, pLat, pLng, pDist).catch(() => {});
           }
 
+          const fuelMsgPart = dieselLiters > 0 ? ` • Diesel: ${dieselLiters}L (${mileageKmpl} km/L)` : '';
           try {
-            if (action || totalKm > 0) {
+            if (action || totalKm > 0 || dieselLiters > 0) {
               db.prepare(`
                 INSERT INTO notifications (target_role, title, message, type)
                 VALUES ('admin', ?, ?, 'transport')
               `).run(
                 `Bus Trip Update • ${busNumber}`,
-                `${driverUser.full_name} (${busNumber}): ${action ? geocodeLabel : `Updated Trip KM (Morning: ${mKmRes.km} km, Evening: ${eKmRes.km} km, Total: ${totalKm} km)`}`
+                `${driverUser.full_name} (${busNumber}): ${action ? geocodeLabel : `Updated Trip KM (Morning: ${mKmRes.km} km, Evening: ${eKmRes.km} km, Total: ${totalKm} km${fuelMsgPart})`}`
               );
             }
           } catch {}
 
           const savedTrip = db.prepare('SELECT * FROM driver_bus_trips WHERE id = ?').get(tripId);
-          logAudit(auth.id, auth.username, 'DRIVER_TRIP_LOG', 'driver_bus_trips', tripId, `${busNumber} (${targetDate}): ${action || 'SAVE'} • M:${mKmRes.km}km E:${eKmRes.km}km Total:${totalKm}km`, clientIp);
+          logAudit(auth.id, auth.username, 'DRIVER_TRIP_LOG', 'driver_bus_trips', tripId, `${busNumber} (${targetDate}): ${action || 'SAVE'} • M:${mKmRes.km}km E:${eKmRes.km}km Total:${totalKm}km${fuelMsgPart}`, clientIp);
 
           return sendJson(res, 200, {
             success: true,
-            message: action ? `${geocodeLabel} (${busNumber}) recorded!` : `Bus trip & KM saved (Morning: ${mKmRes.km} km, Evening: ${eKmRes.km} km, Total: ${totalKm} km).`,
+            message: action ? `${geocodeLabel} (${busNumber}) recorded!` : `Bus trip & KM saved (Morning: ${mKmRes.km} km, Evening: ${eKmRes.km} km, Total: ${totalKm} km${fuelMsgPart}).`,
             trip: savedTrip
           });
         }
@@ -3327,12 +3399,33 @@ const server = http.createServer(async (req, res) => {
             }
           }
 
-          db.prepare(`
-            INSERT INTO notifications (target_role, department_id, title, message, type)
-            VALUES (?, ?, ?, ?, ?)
-          `).run(targetRole || 'all', parsedDeptId, title, message, type || 'announcement');
+          const rawAttachmentData = body.attachmentData ?? body.attachment_data ?? '';
+          const rawAttachmentName = body.attachmentName ?? body.attachment_name ?? '';
+          let attachmentData = null;
+          let attachmentName = null;
+          let attachmentType = null;
+          if (typeof rawAttachmentData === 'string' && rawAttachmentData.trim()) {
+            const trimmedAtt = rawAttachmentData.trim();
+            if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmedAtt)) {
+              attachmentType = 'image';
+            } else if (/^data:application\/pdf;base64,/i.test(trimmedAtt)) {
+              attachmentType = 'pdf';
+            } else {
+              return sendError(res, 400, 'Only Image (PNG/JPG/WEBP) or PDF attachments are supported for circulars.');
+            }
+            if (trimmedAtt.length > 3400000) {
+              return sendError(res, 400, 'Circular attachment is too large (max 2.5 MB).');
+            }
+            attachmentData = trimmedAtt;
+            attachmentName = String(rawAttachmentName || (attachmentType === 'pdf' ? 'circular.pdf' : 'circular.jpg')).trim().slice(0, 120);
+          }
 
-          logAudit(auth.id, auth.username, 'BROADCAST_NOTIFICATION', 'notifications', null, `Announcement: ${title}`, clientIp);
+          db.prepare(`
+            INSERT INTO notifications (target_role, department_id, title, message, type, attachment_data, attachment_name, attachment_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(targetRole || 'all', parsedDeptId, title, message, type || 'announcement', attachmentData, attachmentName, attachmentType);
+
+          logAudit(auth.id, auth.username, 'BROADCAST_NOTIFICATION', 'notifications', null, `Announcement: ${title}${attachmentName ? ` (Attachment: ${attachmentName})` : ''}`, clientIp);
 
           return sendJson(res, 201, { success: true, message: 'Notification broadcasted successfully' });
         }
@@ -3669,6 +3762,7 @@ const server = http.createServer(async (req, res) => {
           }
 
           recentActivities.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+          const fallbackGpsCount = [...staffCheckIns, ...supportStaffCheckIns].filter(c => c.is_fallback_or_weak_gps).length;
 
           return sendJson(res, 200, {
             success: true,
@@ -3698,6 +3792,7 @@ const server = http.createServer(async (req, res) => {
               not_checked_in: notCheckedIn,
               staffCurrentlyWorking,
               currently_working: staffCurrentlyWorking,
+              fallbackGpsCount,
               departmentsCount: deptCount,
               classesCount: classCount,
               pendingLeavesCount
@@ -4389,6 +4484,18 @@ const server = http.createServer(async (req, res) => {
 
         if (pathname === '/api/admin/settings' && req.method === 'PUT') {
           const body = await parseJsonBody(req);
+          const quotaKeys = ['leave_quota_casual', 'leave_quota_medical', 'leave_quota_on_duty', 'leave_quota_permission'];
+          let touchedQuota = false;
+          for (const qk of quotaKeys) {
+            if (body[qk] !== undefined) {
+              const qVal = Number(body[qk]);
+              if (!Number.isFinite(qVal) || qVal < 0 || qVal > 31) {
+                return sendError(res, 400, 'Monthly leave quota values must be numbers between 0 and 31.');
+              }
+              touchedQuota = true;
+            }
+          }
+
           const updateStmt = db.prepare(`
             INSERT INTO settings (key, value, updated_at)
             VALUES (?, ?, datetime('now', 'localtime'))
@@ -4399,6 +4506,15 @@ const server = http.createServer(async (req, res) => {
             if (typeof value === 'string' || typeof value === 'number') {
               updateStmt.run(key, String(value));
             }
+          }
+
+          if (touchedQuota) {
+            const dynQ = getConfiguredLeaveQuotas();
+            db.prepare(`
+              UPDATE leave_balances
+              SET casual_leave = ?, medical_leave = ?, on_duty = ?, permissions = ?
+              WHERE academic_year = ?
+            `).run(dynQ.casual_leave, dynQ.medical_leave, dynQ.on_duty, dynQ.permissions, getIstMonthKey());
           }
 
           logAudit(auth.id, auth.username, 'UPDATE_SETTINGS', 'settings', 'all', 'Admin updated system configuration settings', clientIp);
@@ -4819,7 +4935,11 @@ const server = http.createServer(async (req, res) => {
           const targetDate = date || (!month && !driverId ? getIstDate() : '');
 
           let sql = `
-            SELECT dt.*, u.username as driver_username, u.phone as driver_phone, cb.route_name as master_route_name
+            SELECT dt.*, u.username as driver_username, u.phone as driver_phone,
+                   cb.route_name as master_route_name, cb.imei as bus_imei,
+                   cb.last_lat as protrack_lat, cb.last_lng as protrack_lng,
+                   cb.last_speed as protrack_speed, cb.last_acc_status as protrack_acc_status,
+                   cb.last_gps_time as protrack_gps_time
             FROM driver_bus_trips dt
             LEFT JOIN users u ON dt.driver_id = u.id
             LEFT JOIN college_buses cb ON dt.bus_id = cb.id
@@ -4832,10 +4952,35 @@ const server = http.createServer(async (req, res) => {
           if (busId) { sql += ' AND dt.bus_id = ?'; params.push(parseInt(busId, 10)); }
           sql += ' ORDER BY dt.date DESC, dt.bus_number ASC, dt.id DESC LIMIT 200';
 
-          const trips = db.prepare(sql).all(...params);
+          const tripSettings = getSettings();
+          const tripCampusLat = parseFloat(tripSettings.campus_latitude || '10.730227');
+          const tripCampusLng = parseFloat(tripSettings.campus_longitude || '78.222307');
+          const rawTrips = db.prepare(sql).all(...params);
+          const trips = rawTrips.map(r => {
+            const hasProtrack = Boolean(r.bus_imei);
+            const hasProtrackFix = hasProtrack && r.protrack_lat != null && r.protrack_lng != null;
+            const protrackDistCampus = hasProtrackFix
+              ? Math.round(getDistanceInMeters(Number(r.protrack_lat), Number(r.protrack_lng), tripCampusLat, tripCampusLng))
+              : null;
+            const driverLatestLat = r.evening_end_lat ?? r.evening_start_lat ?? r.morning_college_lat ?? r.morning_start_lat ?? null;
+            const driverLatestLng = r.evening_end_lng ?? r.evening_start_lng ?? r.morning_college_lng ?? r.morning_start_lng ?? null;
+            const protrackDriverDeltaM = (hasProtrackFix && driverLatestLat != null && driverLatestLng != null)
+              ? Math.round(getDistanceInMeters(Number(r.protrack_lat), Number(r.protrack_lng), Number(driverLatestLat), Number(driverLatestLng)))
+              : null;
+            return {
+              ...r,
+              protrack_linked: hasProtrack,
+              protrack_has_fix: hasProtrackFix,
+              protrack_distance_from_campus_m: protrackDistCampus,
+              protrack_driver_delta_m: protrackDriverDeltaM
+            };
+          });
           const totalMorningKm = Math.round(trips.reduce((s, r) => s + Number(r.morning_km || 0), 0) * 100) / 100;
           const totalEveningKm = Math.round(trips.reduce((s, r) => s + Number(r.evening_km || 0), 0) * 100) / 100;
           const totalCombinedKm = Math.round((totalMorningKm + totalEveningKm) * 100) / 100;
+          const totalDieselLiters = Math.round(trips.reduce((s, r) => s + Number(r.diesel_liters || 0), 0) * 100) / 100;
+          const totalDieselCost = Math.round(trips.reduce((s, r) => s + Number(r.diesel_cost || 0), 0) * 100) / 100;
+          const avgMileageKmpl = totalDieselLiters > 0 ? Math.round((totalCombinedKm / totalDieselLiters) * 100) / 100 : 0;
 
           return sendJson(res, 200, {
             success: true,
@@ -4847,7 +4992,10 @@ const server = http.createServer(async (req, res) => {
               eveningCompletedCount: trips.filter(t => Boolean(t.evening_end_time)).length,
               totalMorningKm,
               totalEveningKm,
-              totalCombinedKm
+              totalCombinedKm,
+              totalDieselLiters,
+              totalDieselCost,
+              avgMileageKmpl
             },
             canEdit: auth.role === 'admin'
           });
@@ -4901,6 +5049,9 @@ const server = http.createServer(async (req, res) => {
                      COALESCE(dt.evening_end_time, '-') as "Evening End",
                      COALESCE(dt.evening_km, 0) as "Evening KM",
                      COALESCE(dt.total_km, 0) as "Total KM",
+                     COALESCE(dt.diesel_liters, 0) as "Diesel (L)",
+                     COALESCE(dt.diesel_cost, 0) as "Diesel Cost (Rs)",
+                     COALESCE(dt.mileage_kmpl, 0) as "Mileage (km/L)",
                      COALESCE(dt.notes, '-') as Notes
               FROM driver_bus_trips dt
               LEFT JOIN users u ON dt.driver_id = u.id
